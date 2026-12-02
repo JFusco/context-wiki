@@ -26,6 +26,7 @@
     "scripts/wiki/navigate.cjs": "fb1f28f72a2fc1c71ece2abed25e116539f8177aef19c9b4068e5be59bda3188",
     "scripts/wiki/on-merge-sync.cjs": "d3664fdb391b7deb580721344a14f3b764869aad418ba704025d69f7cd27d771",
     "scripts/wiki/pre-commit.cjs": "5c94af810f1f445740f8bf219bb5568d92cfe6a80e92be8953f750253f821da0",
+    "scripts/wiki/reconcile-merges.cjs": "d8125507ceedb4d8d0d0871311febbf36aee85f17a259528f6ee4e740d76eee4",
     "scripts/wiki/refresh-issue-state.cjs": "3e07c2e3951f2dc219e57db525c38c5a03e28294c663b72ffe4b70c6a0d7767a",
     "scripts/wiki/routing-policy.json": "ec0a3b3f8338f31032a731edadbc3e29d534976ebe3d0ac52b0618b40155c4dc",
     "scripts/wiki/routing.cjs": "9e90b9edd87da966a33b17a140187aefa039e08a375110c9c3935c7dd6cb0e44",
