@@ -37,3 +37,4 @@ The canonical frontmatter parser recognizes inline, dash, and bracket lists. Wik
 
 - 2026-09-28 — Cut over to standalone Commitlint and deterministic human-opened pull requests ([issue #25](https://github.com/JFusco/context-wiki/issues/25)).
 - 2026-09-25 — Reduced scheduled and duplicate Actions work while adding batch recovery and REST-only wiki PR updates ([issue #13](https://github.com/JFusco/context-wiki/issues/13)).
+- 2026-12-02 — Let the reconciliation CLI drain piped output before exiting. The weekly reader needs the final result on both success and partial failure. [Issue #35](https://github.com/JFusco/context-wiki/issues/35)

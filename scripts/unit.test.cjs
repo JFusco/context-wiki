@@ -550,3 +550,5 @@ test("installer preserves a standalone CLAUDE import and manages other content",
   assert.match(fs.readFileSync(authored, "utf8"), /# Claude-only guidance\n\n<!-- wiki-skill:start -->\n@AGENTS\.md\n<!-- wiki-skill:end -->/);
   assert.equal(authoredChanges.length, 1);
 });
+
+require("./reconciliation-output.test.cjs");

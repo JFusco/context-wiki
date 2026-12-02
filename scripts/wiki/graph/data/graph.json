@@ -2,12 +2,12 @@
   "version": 1,
   "wikiRoot": "wiki",
   "counts": {
-    "nodes": 35,
-    "edges": 73,
+    "nodes": 37,
+    "edges": 77,
     "byType": {
       "index": 3,
-      "journal": 15,
-      "plan": 10,
+      "journal": 16,
+      "plan": 11,
       "topic": 7
     }
   },
@@ -32,8 +32,8 @@
       "githubRefs": [],
       "bytes": 1658,
       "degree": 2,
-      "x": 0.936235,
-      "y": 0.351375,
+      "x": 0.942877,
+      "y": 0.33314,
       "size": 8
     },
     {
@@ -44,8 +44,8 @@
       "githubRefs": [],
       "bytes": 1938,
       "degree": 3,
-      "x": 0.858449,
-      "y": 0.512899,
+      "x": 0.873014,
+      "y": 0.487695,
       "size": 8
     },
     {
@@ -63,8 +63,8 @@
       ],
       "bytes": 2391,
       "degree": 7,
-      "x": 0.753071,
-      "y": 0.657939,
+      "x": 0.778036,
+      "y": 0.62822,
       "size": 8
     },
     {
@@ -88,8 +88,8 @@
       ],
       "bytes": 2593,
       "degree": 7,
-      "x": 0.62349,
-      "y": 0.781831,
+      "x": 0.660675,
+      "y": 0.750672,
       "size": 8
     },
     {
@@ -107,8 +107,8 @@
       ],
       "bytes": 2218,
       "degree": 4,
-      "x": 0.473869,
-      "y": 0.880596,
+      "x": 0.524307,
+      "y": 0.851529,
       "size": 8
     },
     {
@@ -126,8 +126,8 @@
       ],
       "bytes": 1454,
       "degree": 5,
-      "x": 0.309017,
-      "y": 0.951057,
+      "x": 0.372856,
+      "y": 0.927889,
       "size": 8
     },
     {
@@ -151,8 +151,8 @@
       ],
       "bytes": 2301,
       "degree": 2,
-      "x": 0.134233,
-      "y": 0.99095,
+      "x": 0.210679,
+      "y": 0.977555,
       "size": 8
     },
     {
@@ -170,8 +170,8 @@
       ],
       "bytes": 660,
       "degree": 0,
-      "x": -0.044865,
-      "y": 0.998993,
+      "x": 0.042441,
+      "y": 0.999099,
       "size": 8
     },
     {
@@ -189,8 +189,8 @@
       ],
       "bytes": 448,
       "degree": 0,
-      "x": -0.222521,
-      "y": 0.974928,
+      "x": -0.127018,
+      "y": 0.9919,
       "size": 8
     },
     {
@@ -208,8 +208,8 @@
       ],
       "bytes": 618,
       "degree": 0,
-      "x": -0.393025,
-      "y": 0.919528,
+      "x": -0.292823,
+      "y": 0.956167,
       "size": 8
     },
     {
@@ -227,8 +227,8 @@
       ],
       "bytes": 466,
       "degree": 0,
-      "x": -0.550897,
-      "y": 0.834573,
+      "x": -0.450204,
+      "y": 0.892926,
       "size": 8
     },
     {
@@ -246,8 +246,8 @@
       ],
       "bytes": 645,
       "degree": 0,
-      "x": -0.691063,
-      "y": 0.722795,
+      "x": -0.594633,
+      "y": 0.803997,
       "size": 8
     },
     {
@@ -265,8 +265,8 @@
       ],
       "bytes": 1456,
       "degree": 2,
-      "x": -0.809017,
-      "y": 0.587785,
+      "x": -0.721956,
+      "y": 0.691939,
       "size": 8
     },
     {
@@ -284,8 +284,8 @@
       ],
       "bytes": 849,
       "degree": 4,
-      "x": -0.900969,
-      "y": 0.433884,
+      "x": -0.82851,
+      "y": 0.559975,
       "size": 8
     },
     {
@@ -303,8 +303,27 @@
       ],
       "bytes": 887,
       "degree": 2,
-      "x": -0.963963,
-      "y": 0.266037,
+      "x": -0.911228,
+      "y": 0.411901,
+      "size": 8
+    },
+    {
+      "id": "wiki/journal/2026-12-02-reconciliation-output.md",
+      "label": "Complete piped reconciliation output",
+      "type": "journal",
+      "aliases": [],
+      "githubRefs": [
+        {
+          "repository": "jfusco/context-wiki",
+          "kind": "issue",
+          "number": 35,
+          "url": "https://github.com/jfusco/context-wiki/issues/35"
+        }
+      ],
+      "bytes": 592,
+      "degree": 2,
+      "x": -0.967733,
+      "y": 0.251978,
       "size": 8
     },
     {
@@ -315,8 +334,8 @@
       "githubRefs": [],
       "bytes": 3394,
       "degree": 2,
-      "x": 0.98393,
-      "y": 0.178557,
+      "x": 0.985616,
+      "y": 0.169001,
       "size": 12
     },
     {
@@ -327,8 +346,8 @@
       "githubRefs": [],
       "bytes": 8073,
       "degree": 4,
-      "x": -0.995974,
-      "y": 0.089639,
+      "x": -0.996397,
+      "y": 0.084806,
       "size": 8
     },
     {
@@ -346,8 +365,8 @@
       ],
       "bytes": 2453,
       "degree": 4,
-      "x": -0.995974,
-      "y": -0.089639,
+      "x": -0.996397,
+      "y": -0.084806,
       "size": 8
     },
     {
@@ -371,8 +390,8 @@
       ],
       "bytes": 1895,
       "degree": 4,
-      "x": -0.963963,
-      "y": -0.266037,
+      "x": -0.967733,
+      "y": -0.251978,
       "size": 8
     },
     {
@@ -390,8 +409,8 @@
       ],
       "bytes": 1924,
       "degree": 4,
-      "x": -0.900969,
-      "y": -0.433884,
+      "x": -0.911228,
+      "y": -0.411901,
       "size": 8
     },
     {
@@ -421,8 +440,8 @@
       ],
       "bytes": 4312,
       "degree": 5,
-      "x": -0.809017,
-      "y": -0.587785,
+      "x": -0.82851,
+      "y": -0.559975,
       "size": 8
     },
     {
@@ -433,8 +452,8 @@
       "githubRefs": [],
       "bytes": 2716,
       "degree": 6,
-      "x": -0.691063,
-      "y": -0.722795,
+      "x": -0.721956,
+      "y": -0.691939,
       "size": 8
     },
     {
@@ -452,8 +471,8 @@
       ],
       "bytes": 1408,
       "degree": 3,
-      "x": -0.550897,
-      "y": -0.834573,
+      "x": -0.594633,
+      "y": -0.803997,
       "size": 8
     },
     {
@@ -471,8 +490,8 @@
       ],
       "bytes": 1644,
       "degree": 3,
-      "x": -0.393025,
-      "y": -0.919528,
+      "x": -0.450204,
+      "y": -0.892926,
       "size": 8
     },
     {
@@ -483,8 +502,8 @@
       "githubRefs": [],
       "bytes": 2219,
       "degree": 4,
-      "x": -0.222521,
-      "y": -0.974928,
+      "x": -0.292823,
+      "y": -0.956167,
       "size": 8
     },
     {
@@ -502,8 +521,27 @@
       ],
       "bytes": 909,
       "degree": 3,
-      "x": -0.044865,
-      "y": -0.998993,
+      "x": -0.127018,
+      "y": -0.9919,
+      "size": 8
+    },
+    {
+      "id": "wiki/plans/2026-12-02-preserve-piped-reconciliation-summaries-0614b1f234.md",
+      "label": "Preserve piped reconciliation summaries",
+      "type": "plan",
+      "aliases": [],
+      "githubRefs": [
+        {
+          "repository": "jfusco/context-wiki",
+          "kind": "issue",
+          "number": 35,
+          "url": "https://github.com/jfusco/context-wiki/issues/35"
+        }
+      ],
+      "bytes": 597,
+      "degree": 3,
+      "x": 0.042441,
+      "y": -0.999099,
       "size": 8
     },
     {
@@ -579,10 +617,10 @@
           "url": "https://github.com/jfusco/context-wiki/pull/561"
         }
       ],
-      "bytes": 48510,
-      "degree": 12,
-      "x": 0.134233,
-      "y": -0.99095,
+      "bytes": 48795,
+      "degree": 13,
+      "x": 0.210679,
+      "y": -0.977555,
       "size": 12
     },
     {
@@ -593,8 +631,8 @@
       "githubRefs": [],
       "bytes": 1951,
       "degree": 4,
-      "x": 0.309017,
-      "y": -0.951057,
+      "x": 0.372856,
+      "y": -0.927889,
       "size": 8
     },
     {
@@ -618,8 +656,8 @@
       ],
       "bytes": 3340,
       "degree": 11,
-      "x": 0.473869,
-      "y": -0.880596,
+      "x": 0.524307,
+      "y": -0.851529,
       "size": 8
     },
     {
@@ -637,8 +675,8 @@
       ],
       "bytes": 1830,
       "degree": 6,
-      "x": 0.62349,
-      "y": -0.781831,
+      "x": 0.660675,
+      "y": -0.750672,
       "size": 8
     },
     {
@@ -658,12 +696,18 @@
           "kind": "issue",
           "number": 25,
           "url": "https://github.com/jfusco/context-wiki/issues/25"
+        },
+        {
+          "repository": "jfusco/context-wiki",
+          "kind": "issue",
+          "number": 35,
+          "url": "https://github.com/jfusco/context-wiki/issues/35"
         }
       ],
-      "bytes": 2339,
-      "degree": 6,
-      "x": 0.753071,
-      "y": -0.657939,
+      "bytes": 2558,
+      "degree": 8,
+      "x": 0.778036,
+      "y": -0.62822,
       "size": 8
     },
     {
@@ -681,8 +725,8 @@
       ],
       "bytes": 1227,
       "degree": 7,
-      "x": 0.858449,
-      "y": -0.512899,
+      "x": 0.873014,
+      "y": -0.487695,
       "size": 8
     },
     {
@@ -704,8 +748,8 @@
       ],
       "bytes": 3433,
       "degree": 7,
-      "x": 0.936235,
-      "y": -0.351375,
+      "x": 0.942877,
+      "y": -0.33314,
       "size": 8
     },
     {
@@ -723,8 +767,8 @@
       ],
       "bytes": 2239,
       "degree": 10,
-      "x": 0.98393,
-      "y": -0.178557,
+      "x": 0.985616,
+      "y": -0.169001,
       "size": 8
     }
   ],
@@ -784,6 +828,13 @@
       "target": "wiki/topics/repository-automation.md",
       "type": "topic",
       "relation": "topic"
+    },
+    {
+      "id": "10421a65b22ab017",
+      "source": "wiki/plans/INDEX.md",
+      "target": "wiki/plans/2026-12-02-preserve-piped-reconciliation-summaries-0614b1f234.md",
+      "type": "link",
+      "relation": "link"
     },
     {
       "id": "161b0e42b682ca4e",
@@ -877,6 +928,13 @@
       "relation": "topic"
     },
     {
+      "id": "3b96785f687a3360",
+      "source": "wiki/plans/2026-12-02-preserve-piped-reconciliation-summaries-0614b1f234.md",
+      "target": "wiki/topics/repository-automation.md",
+      "type": "topic",
+      "relation": "topic"
+    },
+    {
       "id": "3d44ee1bf1449819",
       "source": "wiki/topics/wiki-navigation-and-automation.md",
       "target": "wiki/plans/2026-08-24-deterministic-route-first-wiki-guidance-and-pr-127-recovery-9f56bf461c.md",
@@ -924,6 +982,13 @@
       "target": "wiki/topics/maintainer-workflow.md",
       "type": "link",
       "relation": "link"
+    },
+    {
+      "id": "689ce5f2f72c39c9",
+      "source": "wiki/journal/2026-12-02-reconciliation-output.md",
+      "target": "wiki/topics/repository-automation.md",
+      "type": "topic",
+      "relation": "topic"
     },
     {
       "id": "6cd50786487de769",
@@ -1001,6 +1066,13 @@
       "target": "wiki/topics/installer-contract.md",
       "type": "topic",
       "relation": "topic"
+    },
+    {
+      "id": "94c68dbe0ec5e660",
+      "source": "wiki/journal/2026-12-02-reconciliation-output.md",
+      "target": "wiki/plans/2026-12-02-preserve-piped-reconciliation-summaries-0614b1f234.md",
+      "type": "plan",
+      "relation": "plan"
     },
     {
       "id": "95e663fe1325571b",
