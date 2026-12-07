@@ -1,7 +1,8 @@
 ---
 topics: [repository-automation]
-issue: 'https://github.com/JFusco/context-wiki/issues/35'
+issue: 'https://github.com/jfusco/context-wiki/issues/35'
 plans: [2026-12-02-preserve-piped-reconciliation-summaries-0614b1f234.md]
+issues: ['https://github.com/jfusco/context-wiki/issues/35']
 ---
 
 # Complete piped reconciliation output
