@@ -3,13 +3,13 @@
 
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { repoRoot, git, substantive } = require("./lib/common.cjs");
+const { repoRoot, git } = require("./lib/common.cjs");
 const { discover } = require("./lib/plans.cjs");
 
 function main() {
   const root = repoRoot(process.cwd());
   const staged = git(["diff", "--cached", "--name-only", "--diff-filter=ACMRD"], root).split(/\r?\n/).filter(Boolean);
-  if (substantive(staged) && !staged.some((item) => item.startsWith("wiki/journal/"))) console.warn("wiki warning: substantive staged changes have no journal entry");
+  // Sync context wiki journals every substantive merged PR; only an executed plan still needs same-delivery wiki work.
   try {
     const manifest = discover(root, [], { sinceDays: 2 });
     const pending = manifest.candidates.filter((item) => item.association !== "unmatched");

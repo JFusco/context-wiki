@@ -552,3 +552,168 @@ test("installer preserves a standalone CLAUDE import and manages other content",
 });
 
 require("./reconciliation-output.test.cjs");
+
+const wikiMerge = require(path.join(WIKI_SCRIPTS, "merge-wiki-sync.cjs"));
+
+const headRun = (id, name, status = "completed", conclusion = "success") => ({ id, name, status, conclusion });
+function wikiMergeFixture({ pulls, files = {}, commits = {}, views = {}, checks = "Quality,Wiki integrity", comments = {}, runStatus = "queued", botId = 7, parents = {},
+  headRuns = [headRun(1, "Wiki integrity"), headRun(2, "Quality")] } = {}) {
+  const repository = "owner/repo", head = "b".repeat(40), calls = [];
+  const view = (pull, override = {}) => ({ state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: pull.head.ref, headRefOid: pull.head.sha,
+    baseRefName: "main", baseRefOid: "a".repeat(40), mergeable: "MERGEABLE", title: pull.title, body: pull.body, changedFiles: 2,
+    statusCheckRollup: [{ workflowName: "Wiki integrity", name: "check", status: "COMPLETED", conclusion: "SUCCESS" }, { workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "SUCCESS" }], ...override });
+  const reads = new Map();
+  const gh = (...args) => {
+    calls.push(args);
+    const [command, target] = args;
+    if (command === "api" && target === `repos/${repository}`) return "main";
+    if (command === "api" && target === "user") return JSON.stringify({ id: botId });
+    if (command === "api" && target === "--paginate") {
+      const endpoint = args[3], number = Number(/\/(?:pulls|issues)\/(\d+)\//.exec(endpoint)?.[1]);
+      if (endpoint.includes("/pulls?")) return JSON.stringify([pulls]);
+      if (endpoint.includes("/files")) return JSON.stringify([files[number] ?? [{ filename: "wiki/journal/x.md" }, { filename: "scripts/wiki/graph/data/graph.json" }]]);
+      if (endpoint.includes("/commits")) return JSON.stringify([commits[number] ?? [{ sha: head, author: { login: "github-actions[bot]", id: 41898282 }, committer: { login: "github-actions[bot]", id: 41898282 } }]]);
+      if (endpoint.includes("/comments")) return JSON.stringify([comments[number] ?? []]);
+    }
+    if (command === "api" && target.endsWith("/git/ref/heads/main")) return "d".repeat(40);
+    if (command === "api" && /\/pulls\/\d+$/.test(target)) return JSON.stringify(parents[Number(target.split("/").at(-1))] ?? { merged_at: "2026-12-01T00:00:00Z", base: { ref: "main" }, head: { ref: "feature/x" } });
+    if (command === "api" && target.endsWith("/dispatches")) return JSON.stringify({ workflow_run_id: 99 });
+    if (command === "api" && target.includes("/actions/runs?head_sha=")) return JSON.stringify({ total_count: headRuns.length, workflow_runs: headRuns });
+    if (command === "api" && target.includes("/actions/runs/")) return runStatus;
+    if (command === "api" && args[3] === "POST") return JSON.stringify({ id: 5 });
+    if (command === "pr" && target === "view") {
+      const number = Number(args[2]), index = reads.get(number) ?? 0, sequence = views[number] ?? [];
+      reads.set(number, index + 1);
+      return JSON.stringify(view(pulls.find((pull) => pull.number === number), sequence[Math.min(index, sequence.length - 1)] ?? {}));
+    }
+    return "";
+  };
+  let elapsed = 0;
+  const run = (options = {}) => wikiMerge.mergeWikiSync({ repository, checks, gh, wait: async (ms) => { elapsed += ms; }, now: () => elapsed, log: () => {}, ...options });
+  const pull = (number, ref, title, body, user = botId) => ({ number, state: "open", draft: false, user: { id: user }, title, body,
+    base: { ref: "main" }, head: { ref, sha: head, repo: { full_name: repository } } });
+  return { run, calls, pull, head };
+}
+const merged = (calls) => calls.filter((call) => call[0] === "pr" && call[1] === "merge");
+const dispatched = (calls) => calls.filter((call) => call[0] === "api" && String(call[1]).endsWith("/dispatches"));
+const numbered = (f, number = 12, source = 11, suffix = "") => f.pull(number, `bot/wiki-sync/${source}`, `docs(wiki): reconcile PR #${source}${suffix}`, `Automated, reviewable wiki reconciliation for merged PR #${source}.`);
+
+test("wiki merger merges a green canonical PR at its qualified head, with or without the release marker", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const pulls = [numbered(f, 12, 11), numbered(f, 14, 13, " [skip release]")];
+  const g = wikiMergeFixture({ pulls: pulls.map((pull) => ({ ...pull })) });
+  assert.deepEqual(await g.run(), [{ number: 12, outcome: "merged" }, { number: 14, outcome: "merged" }]);
+  assert.deepEqual(merged(g.calls).map((call) => call.slice(2)), [["12", "--repo", "owner/repo", "--merge", "--match-head-commit", g.head], ["14", "--repo", "owner/repo", "--merge", "--match-head-commit", g.head]]);
+});
+
+test("wiki merger leaves PRs that are not canonical wiki output", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const linked = { ...numbered(f, 1, 9), body: "Automated, reviewable wiki reconciliation for merged PR #9.\n\nCloses #10" };
+  const foreign = { ...numbered(f, 2, 8), user: { id: 3 } };
+  const extra = numbered(f, 3, 7), human = numbered(f, 4, 6), oddGraph = numbered(f, 5, 4);
+  const g = wikiMergeFixture({ pulls: [linked, foreign, extra, human, oddGraph],
+    files: { 3: [{ filename: "wiki/journal/x.md" }, { filename: "package.json" }], 5: [{ filename: "scripts/graph/data/graph.json" }] },
+    commits: { 4: [{ sha: "b".repeat(40), author: { login: "someone", id: 1 }, committer: { login: "web-flow", id: 19864447 } }] } });
+  assert.deepEqual((await g.run()).map((result) => result.outcome), Array(5).fill("not canonical"));
+  assert.equal(merged(g.calls).length, 0);
+  const parents = wikiMergeFixture({ pulls: [numbered(f, 1, 9), numbered(f, 2, 8), numbered(f, 3, 7)],
+    parents: { 9: { merged_at: null, base: { ref: "main" }, head: { ref: "a" } }, 8: { merged_at: "x", base: { ref: "release" }, head: { ref: "a" } }, 7: { merged_at: "x", base: { ref: "main" }, head: { ref: "bot/wiki-sync/6" } } } });
+  assert.deepEqual((await parents.run()).map((result) => result.outcome), Array(3).fill("not canonical"));
+  assert.equal(merged(parents.calls).length, 0);
+});
+
+test("wiki merger merges nothing until its workflow names the required checks", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  for (const checks of ["", " , "]) {
+    const g = wikiMergeFixture({ pulls: [numbered(f)], checks });
+    // It decides before any GitHub read, so a failing token still logs why nothing merged.
+    assert.deepEqual(await g.run({ gh: (...args) => { g.calls.push(args); throw new Error("no access"); } }), []);
+    assert.equal(g.calls.length, 0);
+  }
+  assert.deepEqual(wikiMerge.requiredChecks(" Quality, Commit message lint ,,Quality"), ["Quality", "Commit message lint"]);
+});
+
+test("wiki merger accepts a configured graph path", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const g = wikiMergeFixture({ pulls: [numbered(f, 5, 4)], files: { 5: [{ filename: "wiki/journal/x.md" }, { filename: "scripts/graph/data/graph.json" }] } });
+  assert.deepEqual(await g.run({ graph: "scripts/graph/data/graph.json" }), [{ number: 5, outcome: "merged" }]);
+  for (const graph of ["../graph.json", "package.json", "scripts/wiki/graph/data/other.json"]) await assert.rejects(() => g.run({ graph }), /WIKI_GRAPH_PATH/);
+});
+
+test("wiki merger waits for every check its workflow requires and refuses a failed one", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const missing = wikiMergeFixture({ pulls: [numbered(f)], checks: "Quality,Commit message lint,Wiki integrity" });
+  // A named check that never reports fails the run, so a wrong WIKI_REQUIRED_CHECKS is seen; one still running only waits.
+  assert.deepEqual(await missing.run(), [{ number: 12, outcome: "required check missing" }]);
+  assert.equal(wikiMerge.failed([{ outcome: "required check missing" }]), true);
+  assert.equal(wikiMerge.failed([{ outcome: "timed out" }]), false);
+  const red = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ statusCheckRollup: [{ workflowName: "Wiki integrity", name: "check", status: "COMPLETED", conclusion: "SUCCESS" }, { workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "FAILURE" }] }] } });
+  assert.deepEqual(await red.run(), [{ number: 12, outcome: "checks failed" }]);
+  const noIntegrity = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ statusCheckRollup: [{ workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "SUCCESS" }] }] } });
+  assert.deepEqual(await noIntegrity.run(), [{ number: 12, outcome: "required check missing" }]);
+  const success = { workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-01T00:00:00Z" };
+  const rerun = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ statusCheckRollup: [{ workflowName: "Wiki integrity", name: "check", status: "COMPLETED", conclusion: "SUCCESS" }, success, { ...success, status: "QUEUED", conclusion: null, startedAt: null }] }] } });
+  assert.deepEqual(await rerun.run(), [{ number: 12, outcome: "timed out" }]);
+  for (const g of [missing, red, noIntegrity, rerun]) assert.equal(merged(g.calls).length, 0);
+  const skipped = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ statusCheckRollup: [{ workflowName: "Wiki integrity", name: "check", status: "COMPLETED", conclusion: "SUCCESS" }, { workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "SKIPPED" }] }] } });
+  assert.deepEqual(await skipped.run(), [{ number: 12, outcome: "merged" }]);
+  const done = (workflowName, name, conclusion = "SUCCESS") => ({ workflowName, name, status: "COMPLETED", conclusion });
+  const jobs = wikiMergeFixture({ pulls: [numbered(f)], checks: "Quality,Commit message lint,Wiki integrity",
+    views: { 12: [{ statusCheckRollup: [done("Wiki integrity", "check"), done("Quality", "quality"), done("Quality", "build", "SKIPPED"), done("Commit message lint", "commitlint")] }] } });
+  assert.deepEqual(await jobs.run(), [{ number: 12, outcome: "merged" }]);
+});
+
+test("wiki merger reads the latest run of each required workflow and matches checks by their kind", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const done = (workflowName, name, conclusion = "SUCCESS") => ({ workflowName, name, status: "COMPLETED", conclusion });
+  // A rerun queued before its jobs reach the rollup, and a failed latest run, both stop the merge.
+  const queued = wikiMergeFixture({ pulls: [numbered(f)], headRuns: [headRun(1, "Wiki integrity"), headRun(2, "Quality"), headRun(3, "Quality", "queued", null)] });
+  assert.deepEqual(await queued.run(), [{ number: 12, outcome: "timed out" }]);
+  const failedRun = wikiMergeFixture({ pulls: [numbered(f)], headRuns: [headRun(1, "Wiki integrity"), headRun(2, "Quality"), headRun(3, "Quality", "completed", "failure")] });
+  assert.deepEqual(await failedRun.run(), [{ number: 12, outcome: "checks failed" }]);
+  const olderRerun = wikiMergeFixture({ pulls: [numbered(f)], headRuns: [headRun(1, "Wiki integrity"), headRun(2, "Quality", "queued", null), headRun(3, "Quality")] });
+  assert.deepEqual(await olderRerun.run(), [{ number: 12, outcome: "timed out" }]);
+  const skippedIntegrity = wikiMergeFixture({ pulls: [numbered(f)], headRuns: [headRun(1, "Wiki integrity", "completed", "skipped"), headRun(2, "Quality")] });
+  assert.deepEqual(await skippedIntegrity.run(), [{ number: 12, outcome: "checks failed" }]);
+  const rerunPassed = wikiMergeFixture({ pulls: [numbered(f)], headRuns: [headRun(1, "Wiki integrity"), headRun(2, "Quality", "completed", "failure"), headRun(3, "Quality")] });
+  assert.deepEqual(await rerunPassed.run(), [{ number: 12, outcome: "merged" }]);
+  // A check run from another app never stands in for a required workflow.
+  const impostor = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ statusCheckRollup: [done("Wiki integrity", "check"), done("", "Quality")] }] } });
+  assert.deepEqual(await impostor.run(), [{ number: 12, outcome: "required check missing" }]);
+  for (const g of [queued, failedRun, olderRerun, skippedIntegrity, impostor]) assert.equal(merged(g.calls).length, 0);
+  // A commit status matches its context case-insensitively.
+  const status = wikiMergeFixture({ pulls: [numbered(f)], checks: "CI/Build", views: { 12: [{ statusCheckRollup: [done("Wiki integrity", "check"), { context: "ci/build", state: "SUCCESS" }] }] } });
+  assert.deepEqual(await status.run(), [{ number: 12, outcome: "merged" }]);
+  assert.equal(wikiMerge.runState([headRun(1, "Quality", "in_progress", null)], ["Quality"]), "pending");
+  assert.equal(wikiMerge.runState([headRun(4, "Wiki integrity", "completed", "cancelled")], ["Quality"]), "failed");
+});
+
+test("wiki merger requests one rebuild per conflicting head and then hands a persistent conflict to a person", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const first = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ mergeable: "CONFLICTING" }] } });
+  assert.deepEqual(await first.run(), [{ number: 12, outcome: "rebuild requested" }]);
+  assert.deepEqual(dispatched(first.calls).map((call) => call.slice(1)), [["repos/owner/repo/actions/workflows/wiki-sync.yml/dispatches", "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10", "-f", "ref=main", "-f", "inputs[pr_number]=11"]]);
+  const marker = { user: { id: 7 }, body: `<!-- wiki-sync-merge replay ${f.head} -->\n<!-- wiki-sync-merge run 99 -->` };
+  const pending = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ mergeable: "CONFLICTING" }] }, comments: { 12: [marker] } });
+  assert.deepEqual(await pending.run(), [{ number: 12, outcome: "rebuild pending" }]);
+  const stuck = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ mergeable: "CONFLICTING" }] }, comments: { 12: [marker] }, runStatus: "completed" });
+  const results = await stuck.run();
+  assert.deepEqual(results, [{ number: 12, outcome: "needs a person" }]);
+  assert.equal(wikiMerge.failed(results), true);
+  const others = ["c", "d", "e"].map((c) => ({ user: { id: 7 }, body: `<!-- wiki-sync-merge replay ${c.repeat(40)} -->\n<!-- wiki-sync-merge run 98 -->` }));
+  const cycling = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ mergeable: "CONFLICTING" }] }, comments: { 12: others } });
+  assert.deepEqual(await cycling.run(), [{ number: 12, outcome: "needs a person" }]);
+  assert.equal(dispatched(cycling.calls).length, 0);
+  const partial = wikiMergeFixture({ pulls: [numbered(f)], views: { 12: [{ mergeable: "CONFLICTING", changedFiles: 3 }] } });
+  assert.deepEqual(await partial.run(), [{ number: 12, outcome: "incomplete file list" }]);
+  assert.equal(dispatched(pending.calls).length + dispatched(stuck.calls).length + dispatched(partial.calls).length, 0);
+});
+
+test("wiki merger rebuilds a conflicting maintenance PR through the workflow that wrote it", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  const weekly = f.pull(20, "bot/wiki-maintenance", "docs(wiki): weekly issue and merge reconciliation", "Automated, reviewable weekly refresh of cited issue state and missed merge reconciliation. Processed 3 merged PRs: 1 changed, 2 unchanged, 0 errors.");
+  const g = wikiMergeFixture({ pulls: [weekly], views: { 20: [{ mergeable: "CONFLICTING" }] } });
+  assert.deepEqual(await g.run(), [{ number: 20, outcome: "rebuild requested" }]);
+  assert.deepEqual(dispatched(g.calls).map((call) => call.slice(1)), [["repos/owner/repo/actions/workflows/wiki-issue-sync.yml/dispatches", "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10", "-f", "ref=main"]]);
+  assert.equal(wikiMerge.wikiSource({ ...weekly, body: weekly.body.replace("Processed 3", "Processed 4") }), undefined);
+});
