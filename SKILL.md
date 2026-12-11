@@ -41,9 +41,9 @@ To reconcile only the managed `AGENTS.md` block while preserving assets, hooks, 
 
 `node "$SKILL_ROOT/scripts/init-repository.cjs" --repo "$PROJECT_ROOT" --agents-only [--headless-navigation] [--wiki-root <relative-dir>]`
 
-The full installer checksum-manages scripts, viewer assets, three wiki workflows, managed `AGENTS.md`/`CLAUDE.md` blocks, and an advisory pre-commit block. It creates `wiki/plans/INDEX.md` only when missing. It preserves authored files, local hook failures, Husky 9 dispatch, and conflicts instead of overwriting them.
+The full installer checksum-manages scripts, viewer assets, four wiki workflows, managed `AGENTS.md`/`CLAUDE.md` blocks, and an advisory pre-commit block. It creates `wiki/plans/INDEX.md` only when missing. It preserves authored files, local hook failures, Husky 9 dispatch, and conflicts instead of overwriting them.
 
-GitHub installs use these exact workflows: `Wiki integrity` (`check`), `Sync context wiki` (`sync`), and `Sync wiki issue state` (`sync`). Writers use `BOT_TOKEN`, reviewable `bot/wiki-*` branches, Node 24, `GRAPHIFY_SKIP_HOOK=1`, and never push directly to the default branch.
+GitHub installs use these exact workflows: `Wiki integrity` (`check`), `Sync context wiki` (`sync`), `Sync wiki issue state` (`sync`), and `Merge wiki PRs` (`merge`), which merges green canonical wiki PRs and requests one rebuild per conflicting head. Writers use `BOT_TOKEN`, reviewable `bot/wiki-*` branches, Node 24, `GRAPHIFY_SKIP_HOOK=1`, and never push directly to the default branch.
 
 ## Backfill plans
 
@@ -64,7 +64,7 @@ GitHub installs use these exact workflows: `Wiki integrity` (`check`), `Sync con
 
 ## Maintain and validate
 
-For substantive work, archive the executed plan, add a journal entry, update the affected topic, then rebuild and check in the same delivery per `wiki/MECHANICS.md`:
+`Sync context wiki` writes the journal entry for every merged pull request with a substantive change. After executing a plan, archive it, add a journal entry, update the affected topic, then rebuild and check in the same delivery per `wiki/MECHANICS.md`:
 
 ```sh
 node scripts/wiki/archive-plan.cjs <plan.md> --status implemented --evidence "<PR, commit, test, or path>" --topic <slug>

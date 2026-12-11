@@ -1,0 +1,52 @@
+name: Merge wiki PRs
+
+# Merges green canonical bot/wiki-sync/<n> and bot/wiki-maintenance PRs and asks the workflow
+# that wrote a conflicting one to rebuild it, once per head. It runs default-branch code only and
+# never commits or pushes. The hourly sweep retries PRs whose checks outlasted a run.
+on:
+  workflow_run:
+    workflows: ["Sync context wiki", "Sync wiki issue state"]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki-sync-merge
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  merge:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Merge or rebuild wiki pull requests
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          # The PR check workflows a wiki PR must pass, by name; Wiki integrity must succeed in any case.
+          WIKI_REQUIRED_CHECKS: Quality,Commit message lint,Wiki integrity
+          WIKI_GRAPH_PATH: scripts/wiki/graph/data/graph.json
+        run: |
+          test -n "$GH_TOKEN" || { echo 'BOT_TOKEN is required'; exit 1; }
+          node scripts/wiki/merge-wiki-sync.cjs

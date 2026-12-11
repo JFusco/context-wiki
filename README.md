@@ -160,7 +160,7 @@ Routes use deterministic weighted shortest paths: relationship costs, a hub pena
 
 ## Repository workflow
 
-For substantive work, the installed contract expects the implementing change and its context update to ship together:
+`Sync context wiki` writes the journal entry for every merged pull request with a substantive change, so an ordinary change adds none by hand. After executing a plan, the installed contract expects the implementing change and its context update to ship together:
 
 1. Archive the executed plan with delivery evidence and at least one existing topic.
 2. Add a chronological journal entry.
@@ -184,19 +184,22 @@ The viewer starts at <http://127.0.0.1:4173/> by default. If that port is occupi
 
 ## GitHub automation
 
-When the target is a Git repository with a GitHub `origin`, the installer adds three workflows:
+When the target is a Git repository with a GitHub `origin`, the installer adds four workflows:
 
 - `Wiki integrity`
 - `Sync context wiki`
 - `Sync wiki issue state`
+- `Merge wiki PRs`
 
-The two write workflows require a `BOT_TOKEN` repository secret with contents and pull-request write access. They propose reviewable `bot/wiki-*` branches rather than writing directly to the default branch.
+The write workflows require a `BOT_TOKEN` repository secret with contents and pull-request write access. They propose reviewable `bot/wiki-*` branches rather than writing directly to the default branch.
 
 Automatic merge sync and numbered replay only reconcile pull requests merged into the repository default branch. Batch replay and weekly issue-state refresh share the `wiki-maintenance` concurrency group because both update `bot/wiki-maintenance`.
 
 After processing a batch, the CLI writes its JSON summary before exiting. Per-PR failures appear in the summary and set exit code 2. If the initial PR listing fails, the CLI reports the error on stderr.
 
 `Sync context wiki` is merge-event driven and supports manual replay by merged PR number or an optional `since` date; with neither input it inspects the preceding 90 days. It records every same- or cross-repository issue cited with a GitHub closing keyword, merges that evidence into an existing journal when present, and ignores arbitrary or fenced citations. GitHub file status distinguishes newly authored journals from formatting-only edits to historical journals; modified journals are reused only when their PR metadata is pending or already names the merged PR. `Sync wiki issue state` runs Mondays at `30 11 * * 1`, refreshes cited issue state, and runs the same missed-merge audit. Both use dependency-free Node scripts, paginate GitHub REST evidence, suppress unavailable Graphify bot hooks, use authenticated force-with-lease, reuse an unchanged maintenance PR, and reopen an unmerged bot PR when appropriate. `Wiki integrity` also invokes `node scripts/wiki/check.cjs` directly, so portable wiki jobs do not install application dependencies or browsers.
+
+`Merge wiki PRs` (`scripts/wiki/merge-wiki-sync.cjs`) runs when either sync workflow succeeds, hourly, and on manual dispatch from the default branch. It merges an open `bot/wiki-sync/<n>` or `bot/wiki-maintenance` PR only when the `BOT_TOKEN` account wrote it, its title and body are canonical (an optional ` [skip release]` title suffix is accepted), every commit is by `github-actions[bot]`, it changes only `wiki/**/*.md` and the wiki graph, and `Wiki integrity`, the latest run of each workflow named in `WIKI_REQUIRED_CHECKS` (`Quality,Commit message lint,Wiki integrity` as installed) with all of its jobs, and every other check have passed, with none still running; a skipped or neutral job counts as passing. A name matches an Actions workflow, or a commit status context; a check run from another app never stands in for one. A conflicting PR gets one rebuild request per head, and at most three in all: a recorded PR comment, then a dispatch of the workflow that wrote it; the rebuilt head is merged by a later run. A head that still conflicts after its rebuild finished is left for a person and fails the run. It never commits or pushes. It also needs `BOT_TOKEN` to have Actions write access, to dispatch a rebuild. A named check that never reports on a PR's head fails the run after its wait, so a misnamed check is seen. With no checks named it merges nothing; a repository with other check workflows edits `WIKI_REQUIRED_CHECKS` in its installed workflow. A rebuild whose dispatch is not confirmed is not requested again until a person deletes its comment. A repository whose wiki graph lives elsewhere sets `WIKI_GRAPH_PATH` in that workflow.
 
 ## Validate this skill
 

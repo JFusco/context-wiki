@@ -19,7 +19,8 @@ function main() {
     "assets/repository/scripts/wiki/graph/viewer/routing.js",
     "assets/repository/scripts/wiki/graph/viewer/vendor/sigma.min.js",
     "assets/repository/.github/workflows/wiki-check.yml", "assets/repository/.github/workflows/wiki-sync.yml",
-    "assets/repository/.github/workflows/wiki-issue-sync.yml",
+    "assets/repository/.github/workflows/wiki-issue-sync.yml", "assets/repository/.github/workflows/wiki-sync-merge.yml",
+    "assets/repository/scripts/wiki/merge-wiki-sync.cjs",
   ];
   for (const relative of required) if (!fs.existsSync(path.join(root, relative))) errors.push(`missing ${relative}`);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -33,6 +34,7 @@ function main() {
     fs.readFileSync(path.join(root, ".github/workflows/wiki-check.yml"), "utf8"),
     fs.readFileSync(path.join(root, ".github/workflows/wiki-sync.yml"), "utf8"),
     fs.readFileSync(path.join(root, ".github/workflows/wiki-issue-sync.yml"), "utf8"),
+    fs.readFileSync(path.join(root, ".github/workflows/wiki-sync-merge.yml"), "utf8"),
   ];
   if (!wikiWorkflows[1].includes("scripts/wiki/reconcile-merges.cjs") || !wikiWorkflows[1].includes("pr_number:") || !wikiWorkflows[1].includes("since:") || !wikiWorkflows[1].includes("gh api --method PATCH")) errors.push("Sync context wiki must support REST-based single and batch reconciliation");
   const mergeReconciler = fs.readFileSync(path.join(root, "scripts/wiki/reconcile-merges.cjs"), "utf8");
@@ -45,6 +47,7 @@ function main() {
   for (const workflow of wikiWorkflows) if (/corepack|pnpm install|playwright install/i.test(workflow)) errors.push("portable wiki workflows must not install application dependencies or browsers");
   if (!wikiWorkflows[0].includes("run: node scripts/wiki/check.cjs") || /\n\s+push:/.test(wikiWorkflows[0])) errors.push("Wiki integrity must run the direct Node check without a main push trigger");
   if (!wikiWorkflows[2].includes('cron: "30 11 * * 1"') || !wikiWorkflows[2].includes("scripts/wiki/reconcile-merges.cjs")) errors.push("weekly wiki maintenance must refresh issue state and reconcile missed merges");
+  if (!wikiWorkflows[3].includes("run: |") || !wikiWorkflows[3].includes("node scripts/wiki/merge-wiki-sync.cjs") || !wikiWorkflows[3].includes("secrets.BOT_TOKEN") || !/\n\s+WIKI_REQUIRED_CHECKS: \S/.test(wikiWorkflows[3]) || /\n\s+(?:push|pull_request|pull_request_target):/.test(wikiWorkflows[3])) errors.push("Merge wiki PRs must run the default-branch merger with BOT_TOKEN, WIKI_REQUIRED_CHECKS and no pull request trigger");
   if (!fs.readFileSync(path.join(root, "commitlint.config.cjs"), "utf8").includes("@commitlint/config-conventional")) errors.push("commitlint.config.cjs must use the standalone conventional preset");
   if (fs.existsSync(path.join(root, ".github/workflows/pr.yml")) || fs.existsSync(path.join(root, ".husky/prepare-commit-msg")) || fs.existsSync(path.join(root, ".env.example"))) errors.push("removed helper surfaces must not remain");
   if (!commitlintWorkflow.includes("run: pnpm run lint:pr")) errors.push("Commit message lint must validate the pull request body");
@@ -54,8 +57,8 @@ function main() {
   const metadata = fs.readFileSync(path.join(root, "agents/openai.yaml"), "utf8");
   if (!metadata.includes("$wiki") || !metadata.includes("allow_implicit_invocation: true")) errors.push("openai.yaml invocation metadata is incomplete");
   const mirrored = [
-    ".github/workflows/wiki-check.yml", ".github/workflows/wiki-sync.yml", ".github/workflows/wiki-issue-sync.yml",
-    "wiki/MECHANICS.md",
+    ".github/workflows/wiki-check.yml", ".github/workflows/wiki-sync.yml", ".github/workflows/wiki-issue-sync.yml", ".github/workflows/wiki-sync-merge.yml",
+    "wiki/MECHANICS.md", "scripts/wiki/merge-wiki-sync.cjs",
     "scripts/wiki/build-graph.cjs", "scripts/wiki/check.cjs", "scripts/wiki/navigate.cjs", "scripts/wiki/routing.cjs", "scripts/wiki/routing-policy.json",
     "scripts/wiki/on-merge-sync.cjs", "scripts/wiki/reconcile-merges.cjs", "scripts/wiki/pre-commit.cjs", "scripts/wiki/refresh-issue-state.cjs", "scripts/wiki/serve-graph.cjs",
     "scripts/wiki/lib/frontmatter.cjs", "scripts/wiki/lib/github-refs.cjs", "scripts/wiki/lib/wiki-graph.cjs",

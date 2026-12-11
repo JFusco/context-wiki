@@ -68,8 +68,9 @@ For repository changes that include delivery, complete this sequence:
    using the `github-issue-creator` workflow, and read the saved issue back
    before creating downstream artifacts.
 3. Create `codex/<issue-number>-<short-slug>` from that updated `main`.
-4. Implement only the issue scope, record substantive work in the wiki in the
-   same delivery, and run `pnpm run verify:ci`.
+4. Implement only the issue scope, record an executed plan in the wiki in the
+   same delivery (merge sync journals every substantive merged PR), and run
+   `pnpm run verify:ci`.
 5. Commit with a valid conventional message, then push the issue branch with
    ordinary Git commands.
 6. Open a pull request with a conventional title and the canonical
