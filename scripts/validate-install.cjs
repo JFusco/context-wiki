@@ -10,14 +10,12 @@ function main() {
   const errors = [];
   const required = [
     "SKILL.md", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "commitlint.config.cjs", ".github/pull_request_template.md", ".github/workflows/quality.yml", ".github/workflows/commitlint.yml", ".husky/commit-msg",
-    "agents/openai.yaml", "scripts/init-repository.cjs", "scripts/update-repository.cjs", "scripts/test.cjs", "assets/repository/wiki/INDEX.md",
+    "agents/openai.yaml", "scripts/init-repository.cjs", "scripts/retire-legacy-graph.cjs", "scripts/update-repository.cjs", "scripts/test.cjs", "assets/repository/wiki/INDEX.md",
     "assets/repository/scripts/wiki/discover-plans.cjs", "assets/repository/scripts/wiki/archive-plan.cjs",
-    "assets/repository/scripts/wiki/build-graph.cjs", "assets/repository/scripts/wiki/check.cjs",
+    "assets/repository/scripts/wiki/check.cjs",
     "assets/repository/scripts/wiki/reconcile-merges.cjs",
     "assets/repository/scripts/wiki/navigate.cjs", "assets/repository/scripts/wiki/routing.cjs", "assets/repository/scripts/wiki/routing-policy.json",
-    "assets/repository/scripts/wiki/lib/frontmatter.cjs", "assets/repository/scripts/wiki/lib/github-refs.cjs", "assets/repository/scripts/wiki/lib/wiki-graph.cjs",
-    "assets/repository/scripts/wiki/graph/viewer/routing.js",
-    "assets/repository/scripts/wiki/graph/viewer/vendor/sigma.min.js",
+    "assets/repository/scripts/wiki/lib/frontmatter.cjs", "assets/repository/scripts/wiki/lib/github-refs.cjs", "assets/repository/scripts/wiki/lib/wiki-graph.cjs", "assets/repository/scripts/wiki/lib/retired-links.cjs", "assets/repository/scripts/wiki/lib/vendor/markdown-it.cjs", "assets/repository/scripts/wiki/lib/vendor/markdown-it-LICENSE.txt",
     "assets/repository/.github/workflows/wiki-check.yml", "assets/repository/.github/workflows/wiki-sync.yml",
     "assets/repository/.github/workflows/wiki-issue-sync.yml", "assets/repository/.github/workflows/wiki-sync-merge.yml",
     "assets/repository/scripts/wiki/merge-wiki-sync.cjs",
@@ -28,7 +26,7 @@ function main() {
   if (manifest.scripts?.commit || manifest.scripts?.["pr:create"]) errors.push("removed assisted delivery scripts must not remain");
   if (manifest.scripts?.["verify:push"] !== "pnpm run validate" || manifest.scripts?.["verify:ci"] !== "pnpm run test:unit && pnpm run test:tooling && pnpm run validate") errors.push("repository verification aliases are incomplete");
   const qualityWorkflow = fs.readFileSync(path.join(root, ".github/workflows/quality.yml"), "utf8");
-  if (!qualityWorkflow.includes("run: pnpm run verify:ci") || !qualityWorkflow.includes("wiki/*|scripts/wiki/graph/data/graph.json") || !qualityWorkflow.includes("github.event.pull_request.draft") || /run: pnpm (?:run )?validate/.test(qualityWorkflow)) errors.push("Quality must classify draft and wiki-only pull requests before invoking verify:ci");
+  if (!qualityWorkflow.includes("run: pnpm run verify:ci") || !qualityWorkflow.includes("wiki/*)") || !qualityWorkflow.includes("github.event.pull_request.draft") || /run: pnpm (?:run )?validate/.test(qualityWorkflow)) errors.push("Quality must classify draft and wiki-only pull requests before invoking verify:ci");
   const commitlintWorkflow = fs.readFileSync(path.join(root, ".github/workflows/commitlint.yml"), "utf8");
   const wikiWorkflows = [
     fs.readFileSync(path.join(root, ".github/workflows/wiki-check.yml"), "utf8"),
@@ -59,10 +57,9 @@ function main() {
   const mirrored = [
     ".github/workflows/wiki-check.yml", ".github/workflows/wiki-sync.yml", ".github/workflows/wiki-issue-sync.yml", ".github/workflows/wiki-sync-merge.yml",
     "wiki/MECHANICS.md", "scripts/wiki/merge-wiki-sync.cjs",
-    "scripts/wiki/build-graph.cjs", "scripts/wiki/check.cjs", "scripts/wiki/navigate.cjs", "scripts/wiki/routing.cjs", "scripts/wiki/routing-policy.json",
-    "scripts/wiki/on-merge-sync.cjs", "scripts/wiki/reconcile-merges.cjs", "scripts/wiki/pre-commit.cjs", "scripts/wiki/refresh-issue-state.cjs", "scripts/wiki/serve-graph.cjs",
-    "scripts/wiki/lib/frontmatter.cjs", "scripts/wiki/lib/github-refs.cjs", "scripts/wiki/lib/wiki-graph.cjs",
-    "scripts/wiki/graph/viewer/index.html", "scripts/wiki/graph/viewer/viewer.css", "scripts/wiki/graph/viewer/viewer.js", "scripts/wiki/graph/viewer/routing.js",
+    "scripts/wiki/check.cjs", "scripts/wiki/navigate.cjs", "scripts/wiki/routing.cjs", "scripts/wiki/routing-policy.json",
+    "scripts/wiki/on-merge-sync.cjs", "scripts/wiki/reconcile-merges.cjs", "scripts/wiki/pre-commit.cjs", "scripts/wiki/refresh-issue-state.cjs",
+    "scripts/wiki/lib/frontmatter.cjs", "scripts/wiki/lib/github-refs.cjs", "scripts/wiki/lib/wiki-graph.cjs", "scripts/wiki/lib/retired-links.cjs", "scripts/wiki/lib/vendor/markdown-it.cjs", "scripts/wiki/lib/vendor/markdown-it-LICENSE.txt",
   ];
   for (const relative of mirrored) {
     const source = path.join(root, relative);

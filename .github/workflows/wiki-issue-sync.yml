@@ -60,10 +60,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$reconcile_status" != '0' ]; then exit "$reconcile_status"; fi
           node scripts/wiki/refresh-issue-state.cjs
-          node scripts/wiki/build-graph.cjs
           node scripts/wiki/check.cjs
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          if [ -z "$(git status --porcelain -- wiki scripts/wiki/graph/data/graph.json)" ]; then
+          if [ -z "$(git status --porcelain -- ':(glob)wiki/**/*.md' ':(exclude)wiki/connections.md')" ]; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -71,7 +70,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -B "$branch"
-          git add wiki scripts/wiki/graph/data/graph.json
+          git add -- ':(glob)wiki/**/*.md' ':(exclude)wiki/connections.md'
           proposed_tree="$(git write-tree)"
           git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" || true
           remote_tree="$(git rev-parse "refs/remotes/origin/$branch^{tree}" 2>/dev/null || true)"

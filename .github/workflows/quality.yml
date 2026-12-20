@@ -57,7 +57,7 @@ jobs:
             changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
             while IFS= read -r file; do
               case "$file" in
-                wiki/*|scripts/wiki/graph/data/graph.json) ;;
+                wiki/*) ;;
                 *) full=true; reason='substantive change'; break ;;
               esac
             done <<< "$changed_files"

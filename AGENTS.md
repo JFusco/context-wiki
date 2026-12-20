@@ -18,13 +18,12 @@ Keep `CLAUDE.md` as a one-line import of this file: `@AGENTS.md`.
 
 - Keep instructions concise and put deterministic behavior in scripts.
 - Preserve the installer's checksum protection, idempotence, and authored-file conflict handling.
-- Preserve symlink and path-traversal defenses in installers, audit tools, and the graph viewer.
+- Preserve symlink and path-traversal defenses in installers and audit tools.
 - Use Node.js standard-library modules unless a new dependency is clearly necessary.
 - Do not add `.cursor/rules/wiki.mdc`; Cursor receives the contract through installed `AGENTS.md`.
 - Keep graph nodes restricted to Markdown files under `wiki/`; source code and tooling are never graph nodes.
 - Preserve existing Git hooks and their failures. The managed wiki hook remains advisory and fail-open.
 - Keep the write workflows named `Sync context wiki` and `Sync wiki issue state`, with `GRAPHIFY_SKIP_HOOK=1` at workflow scope.
-- Treat minified files under `assets/repository/scripts/wiki/graph/viewer/vendor/` as vendored assets; do not hand-edit them.
 - Update `README.md`, tests, and installed assets together when user-facing behavior changes.
 
 ## Validation
@@ -98,10 +97,9 @@ Use `wiki/` as this repository's durable record of executed plans, decisions, an
 - Read itinerary pages sequentially, never speculatively in parallel, and stop as soon as the answer is grounded.
 - If resolution is ambiguous, rerun with one returned exact ID; never open every candidate.
 - Never use `grep`, `find`, or recursive `rg` as initial wiki discovery. After a router miss, run at most one root-scoped exact search: `rg -n --fixed-strings "<exact term>" wiki/`. If it fails, inspect one known source path or ask one focused question; never widen the search.
-- Never read generated graph JSON directly.
 - After executing a Claude, Codex, or Cursor plan, archive it and add the journal/topic updates in the same delivery per `wiki/MECHANICS.md`.
-- Run `node scripts/wiki/discover-plans.cjs` to recover missed plans, `node scripts/wiki/build-graph.cjs` after wiki edits, and `node scripts/wiki/check.cjs` before completion.
-- The Sigma.js graph indexes only Markdown under `wiki/`; never add code nodes.
+- Run `node scripts/wiki/discover-plans.cjs` to recover missed plans and `node scripts/wiki/check.cjs` before completion.
+- The router builds relationships directly from Markdown under `wiki/`; never add code nodes.
 
 This managed block was installed for Codex, Cursor, and Claude (via `@AGENTS.md` in `CLAUDE.md`).
 <!-- wiki-skill:end -->

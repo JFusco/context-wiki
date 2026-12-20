@@ -46,7 +46,6 @@ jobs:
           GH_TOKEN: ${{ secrets.BOT_TOKEN }}
           # The PR check workflows a wiki PR must pass, by name; Wiki integrity must succeed in any case.
           WIKI_REQUIRED_CHECKS: Quality,Commit message lint,Wiki integrity
-          WIKI_GRAPH_PATH: scripts/wiki/graph/data/graph.json
         run: |
           test -n "$GH_TOKEN" || { echo 'BOT_TOKEN is required'; exit 1; }
           node scripts/wiki/merge-wiki-sync.cjs
