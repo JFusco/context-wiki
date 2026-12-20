@@ -8,7 +8,6 @@ const { execFileSync } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const ACTIONS_BOT = { login: "github-actions[bot]", id: 41898282 };
-const DEFAULT_GRAPH = "scripts/wiki/graph/data/graph.json";
 const SKIP_RELEASE = " [skip release]";
 const COUNTS = "Processed (\\d+) merged PRs: (\\d+) changed, (\\d+) unchanged, 0 errors\\.";
 const MAINTENANCE = [
@@ -54,11 +53,11 @@ function hasWikiIdentity(pull, { repository, base, botId }) {
 }
 
 const safePath = (file) => typeof file === "string" && !file.split("/").some((part) => ["", ".", ".."].includes(part));
-const wikiPath = (file, graph) => safePath(file) && (file === graph || (file.startsWith("wiki/") && file.endsWith(".md")));
+const wikiPath = (file) => safePath(file) && file.startsWith("wiki/") && file.endsWith(".md") && file !== "wiki/connections.md";
 
-/** Only wiki Markdown and the generated wiki graph, renames included. */
-function wikiFiles(files, graph) {
-  return files.length > 0 && files.every((file) => wikiPath(file.filename, graph) && (!file.previous_filename || wikiPath(file.previous_filename, graph)));
+/** Only authored wiki Markdown, renames included. */
+function wikiFiles(files) {
+  return files.length > 0 && files.every((file) => wikiPath(file.filename) && (!file.previous_filename || wikiPath(file.previous_filename)));
 }
 
 /** Every commit on the head is authored and committed by the Actions bot, and the list ends at the head. */
@@ -131,9 +130,8 @@ function runState(runs, required) {
   return state;
 }
 
-async function mergeWikiSync({ repository = process.env.GITHUB_REPOSITORY, graph = process.env.WIKI_GRAPH_PATH || DEFAULT_GRAPH, checks: requiredList = process.env.WIKI_REQUIRED_CHECKS, gh = defaultGh, wait = delay, now = () => performance.now(), log = console.log } = {}) {
+async function mergeWikiSync({ repository = process.env.GITHUB_REPOSITORY, checks: requiredList = process.env.WIKI_REQUIRED_CHECKS, gh = defaultGh, wait = delay, now = () => performance.now(), log = console.log } = {}) {
   if (!/^[^/\s]+\/[^/\s]+$/.test(repository || "")) throw new Error("GITHUB_REPOSITORY must be an owner/repository slug.");
-  if (!safePath(graph) || !graph.endsWith("/graph.json")) throw new Error("WIKI_GRAPH_PATH must be a relative path to a graph.json file.");
   const required = requiredChecks(requiredList);
   // A PR could merge before its other checks report, so nothing merges until the workflow names them.
   if (!required.length) {
@@ -211,7 +209,7 @@ async function mergeWikiSync({ repository = process.env.GITHUB_REPOSITORY, graph
     const initial = read(number);
     if (!samePR(initial, pull, base)) return "changed since listed";
     const files = pages(`repos/${repository}/pulls/${number}/files?per_page=100`);
-    if (!wikiFiles(files, graph)) return "not canonical";
+    if (!wikiFiles(files)) return "not canonical";
     if (!actionsCommits(pages(`repos/${repository}/pulls/${number}/commits?per_page=100`), pull.head.sha)) return "not canonical";
     const parent = wikiSource(pull).parent;
     if (parent) {

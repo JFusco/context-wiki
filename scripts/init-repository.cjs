@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 
+const { retireLegacyGraph } = require("./retire-legacy-graph.cjs");
+
 const VERSION = 2;
 const SKILL_ROOT = path.resolve(__dirname, "..");
 const ASSET_ROOT = path.join(SKILL_ROOT, "assets", "repository");
@@ -131,7 +133,6 @@ function navigationGuidance(wikiRoot, includeWikiRoot = false) {
     "- Read itinerary pages sequentially, never speculatively in parallel, and stop as soon as the answer is grounded.",
     "- If resolution is ambiguous, rerun with one returned exact ID; never open every candidate.",
     `- Never use \`grep\`, \`find\`, or recursive \`rg\` as initial wiki discovery. After a router miss, run at most one root-scoped exact search: \`rg -n --fixed-strings "<exact term>" ${wikiRoot}/\`. If it fails, inspect one known source path or ask one focused question; never widen the search.`,
-    "- Never read generated graph JSON directly.",
   ];
 }
 
@@ -157,8 +158,8 @@ function managedAgentsText({ wikiRoot = "wiki", headlessNavigation = false } = {
     "",
     ...navigation,
     "- After executing a Claude, Codex, or Cursor plan, archive it and add the journal/topic updates in the same delivery per `wiki/MECHANICS.md`.",
-    "- Run `node scripts/wiki/discover-plans.cjs` to recover missed plans, `node scripts/wiki/build-graph.cjs` after wiki edits, and `node scripts/wiki/check.cjs` before completion.",
-    "- The Sigma.js graph indexes only Markdown under `wiki/`; never add code nodes.",
+    "- Run `node scripts/wiki/discover-plans.cjs` to recover missed plans and `node scripts/wiki/check.cjs` before completion.",
+    "- The router builds relationships directly from Markdown under `wiki/`; never add code nodes.",
     "",
     "This managed block was installed for Codex, Cursor, and Claude (via `@AGENTS.md` in `CLAUDE.md`).",
     BLOCK_END,
@@ -209,7 +210,33 @@ function readManifest(file) {
 
 function installAssets({ root, includeGithub, dryRun, changes, conflicts, headlessNavigation = false }) {
   const manifestPath = headlessNavigation ? path.join(root, "scripts", "wiki", ".navigation-kit.json") : path.join(root, "wiki", ".wiki-kit.json");
+  if (hasSymlinkComponent(root, manifestPath)) {
+    conflicts.push(`${path.relative(root, manifestPath)} (symlink path)`);
+    return false;
+  }
   const previous = readManifest(manifestPath);
+  if (!headlessNavigation && previous.files["scripts/wiki/build-graph.cjs"]) {
+    for (const relative of [
+      ".github/workflows/wiki-sync.yml", ".github/workflows/wiki-issue-sync.yml",
+      "scripts/wiki/check.cjs", "scripts/wiki/pre-commit.cjs",
+    ]) {
+      const target = path.join(root, relative);
+      const conflict = `${relative} (legacy graph dependency; reconcile this file before retiring the builder)`;
+      if (hasSymlinkComponent(root, target) || (fs.existsSync(target) && !fs.lstatSync(target).isFile())) {
+        conflicts.push(conflict);
+        continue;
+      }
+      if (!fs.existsSync(target)) continue;
+      const current = fs.readFileSync(target);
+      const selected = includeGithub || !relative.startsWith(".github/");
+      if (current.includes("build-graph.cjs") && (!selected || previous.files[relative] !== sha(current))) {
+        conflicts.push(conflict);
+      }
+    }
+  }
+  if (conflicts.length) return false;
+  if (!headlessNavigation) retireLegacyGraph(root, previous, dryRun, changes, conflicts);
+  if (conflicts.length) return false;
   const nextFiles = {};
   for (const rel of walk(ASSET_ROOT)) {
     if (headlessNavigation && !HEADLESS_ASSETS.has(rel)) continue;
@@ -270,15 +297,21 @@ function installAssets({ root, includeGithub, dryRun, changes, conflicts, headle
   for (const rel of Object.keys(previous.files)) {
     if (nextFiles[rel] || AUTHORED_SEED_FILES.has(rel)) continue;
     const target = path.join(root, rel);
-    if (!fs.existsSync(target)) continue;
     if (hasSymlinkComponent(root, target)) {
       conflicts.push(`${rel} (removed from kit; symlink path)`);
+      nextFiles[rel] = previous.files[rel];
       continue;
     }
-    if (!fs.lstatSync(target).isFile()) continue;
+    if (!fs.existsSync(target)) continue;
+    if (!fs.lstatSync(target).isFile()) {
+      conflicts.push(`${rel} (removed from kit; not a regular file)`);
+      nextFiles[rel] = previous.files[rel];
+      continue;
+    }
     const currentHash = sha(fs.readFileSync(target));
     if (previous.files[rel] !== currentHash) {
       conflicts.push(`${rel} (removed from kit; local modifications)`);
+      nextFiles[rel] = previous.files[rel];
       continue;
     }
     changes.push(`removed ${rel}`);
@@ -289,6 +322,7 @@ function installAssets({ root, includeGithub, dryRun, changes, conflicts, headle
   } else if (!dryRun) {
     atomicWrite(manifestPath, JSON.stringify({ version: VERSION, files: nextFiles }, null, 2) + "\n");
   }
+  return true;
 }
 
 function hookBody(dispatchLegacy) {
@@ -411,6 +445,7 @@ function main() {
     if (hasSymlinkComponent(project.root, wikiDirectory)) conflicts.push(`${args.wikiRoot}/ (symlink path)`);
     else if (!fs.existsSync(wikiDirectory) || !fs.statSync(wikiDirectory).isDirectory()) conflicts.push(`${args.wikiRoot}/ (missing custom wiki root)`);
   }
+  let assetsReady = true;
   if (!args.agentsOnly) {
     for (const relative of args.headlessNavigation ? [] : ["wiki/topics", "wiki/journal", "wiki/plans"]) {
       const directory = path.join(project.root, relative);
@@ -420,21 +455,21 @@ function main() {
         if (!args.dryRun) fs.mkdirSync(directory, { recursive: true });
       }
     }
-    installAssets({ root: project.root, includeGithub, dryRun: args.dryRun, changes, conflicts, headlessNavigation: args.headlessNavigation });
+    assetsReady = installAssets({ root: project.root, includeGithub, dryRun: args.dryRun, changes, conflicts, headlessNavigation: args.headlessNavigation });
   }
   const agentsFile = path.join(project.root, "AGENTS.md");
   const claudeFile = path.join(project.root, "CLAUDE.md");
-  if (hasSymlinkComponent(project.root, agentsFile)) conflicts.push("AGENTS.md (symlink path)");
-  else {
+  if (assetsReady && hasSymlinkComponent(project.root, agentsFile)) conflicts.push("AGENTS.md (symlink path)");
+  else if (assetsReady) {
     const problem = managedBlockProblem(agentsFile, BLOCK_START, BLOCK_END);
     if (problem) conflicts.push(`AGENTS.md (${problem})`);
     else upsertBlock(agentsFile, managedAgentsText({ wikiRoot: args.wikiRoot, headlessNavigation: args.headlessNavigation }), BLOCK_START, BLOCK_END, args.dryRun, changes);
   }
-  if (!args.agentsOnly) {
+  if (assetsReady && !args.agentsOnly) {
     if (hasSymlinkComponent(project.root, claudeFile)) conflicts.push("CLAUDE.md (symlink path)");
     else upsertClaudeImport(claudeFile, args.dryRun, changes);
   }
-  const hook = project.isGit && !args.agentsOnly && !args.headlessNavigation ? installHook(project.root, args.dryRun, changes, warnings) : null;
+  const hook = assetsReady && project.isGit && !args.agentsOnly && !args.headlessNavigation ? installHook(project.root, args.dryRun, changes, warnings) : null;
   if (args.agentsOnly) warnings.push("agents-only mode preserved assets, hooks, workflows, graphs, and CLAUDE.md");
   else if (args.headlessNavigation) warnings.push("headless navigation mode preserved existing hooks, workflows, wiki mechanics, viewer, graph output, and plan ledger");
   else if (!project.isGit) warnings.push("not a Git repository; Git hooks and GitHub workflows were skipped");
@@ -442,8 +477,7 @@ function main() {
   else if (!includeGithub) warnings.push("no GitHub origin detected; GitHub workflows were skipped");
 
   if (!args.dryRun && conflicts.length === 0 && !args.agentsOnly && !args.headlessNavigation) {
-    if (!runRepoScript(project.root, "build-graph.cjs")) conflicts.push("graph build failed");
-    else if (!runRepoScript(project.root, "check.cjs")) conflicts.push("wiki validation failed");
+    if (!runRepoScript(project.root, "check.cjs")) conflicts.push("wiki validation failed");
   }
 
   const operation = args.agentsOnly ? "agent guidance" : args.headlessNavigation ? "navigation" : "kit";

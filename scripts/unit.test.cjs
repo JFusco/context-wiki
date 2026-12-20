@@ -459,7 +459,6 @@ test("generated agent guidance shares one deterministic route-first contract", (
     /sequentially, never speculatively in parallel/,
     /rerun with one returned exact ID/,
     /rg -n --fixed-strings/,
-    /Never read generated graph JSON directly/,
   ];
 
   for (const pattern of required) {
@@ -560,7 +559,7 @@ function wikiMergeFixture({ pulls, files = {}, commits = {}, views = {}, checks 
   headRuns = [headRun(1, "Wiki integrity"), headRun(2, "Quality")] } = {}) {
   const repository = "owner/repo", head = "b".repeat(40), calls = [];
   const view = (pull, override = {}) => ({ state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: pull.head.ref, headRefOid: pull.head.sha,
-    baseRefName: "main", baseRefOid: "a".repeat(40), mergeable: "MERGEABLE", title: pull.title, body: pull.body, changedFiles: 2,
+    baseRefName: "main", baseRefOid: "a".repeat(40), mergeable: "MERGEABLE", title: pull.title, body: pull.body, changedFiles: 1,
     statusCheckRollup: [{ workflowName: "Wiki integrity", name: "check", status: "COMPLETED", conclusion: "SUCCESS" }, { workflowName: "Quality", name: "quality", status: "COMPLETED", conclusion: "SUCCESS" }], ...override });
   const reads = new Map();
   const gh = (...args) => {
@@ -571,7 +570,7 @@ function wikiMergeFixture({ pulls, files = {}, commits = {}, views = {}, checks 
     if (command === "api" && target === "--paginate") {
       const endpoint = args[3], number = Number(/\/(?:pulls|issues)\/(\d+)\//.exec(endpoint)?.[1]);
       if (endpoint.includes("/pulls?")) return JSON.stringify([pulls]);
-      if (endpoint.includes("/files")) return JSON.stringify([files[number] ?? [{ filename: "wiki/journal/x.md" }, { filename: "scripts/wiki/graph/data/graph.json" }]]);
+      if (endpoint.includes("/files")) return JSON.stringify([files[number] ?? [{ filename: "wiki/journal/x.md" }]]);
       if (endpoint.includes("/commits")) return JSON.stringify([commits[number] ?? [{ sha: head, author: { login: "github-actions[bot]", id: 41898282 }, committer: { login: "github-actions[bot]", id: 41898282 } }]]);
       if (endpoint.includes("/comments")) return JSON.stringify([comments[number] ?? []]);
     }
@@ -633,11 +632,13 @@ test("wiki merger merges nothing until its workflow names the required checks", 
   assert.deepEqual(wikiMerge.requiredChecks(" Quality, Commit message lint ,,Quality"), ["Quality", "Commit message lint"]);
 });
 
-test("wiki merger accepts a configured graph path", async () => {
+test("wiki merger refuses retired generated output", async () => {
   const f = wikiMergeFixture({ pulls: [] });
-  const g = wikiMergeFixture({ pulls: [numbered(f, 5, 4)], files: { 5: [{ filename: "wiki/journal/x.md" }, { filename: "scripts/graph/data/graph.json" }] } });
-  assert.deepEqual(await g.run({ graph: "scripts/graph/data/graph.json" }), [{ number: 5, outcome: "merged" }]);
-  for (const graph of ["../graph.json", "package.json", "scripts/wiki/graph/data/other.json"]) await assert.rejects(() => g.run({ graph }), /WIKI_GRAPH_PATH/);
+  for (const filename of ["scripts/wiki/graph/data/graph.json", "wiki/connections.md"]) {
+    const g = wikiMergeFixture({ pulls: [numbered(f, 5, 4)], files: { 5: [{ filename }] } });
+    assert.deepEqual(await g.run(), [{ number: 5, outcome: "not canonical" }]);
+    assert.equal(merged(g.calls).length, 0);
+  }
 });
 
 test("wiki merger waits for every check its workflow requires and refuses a failed one", async () => {

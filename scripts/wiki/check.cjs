@@ -3,7 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { collect } = require('./lib/wiki-graph.cjs');
 const {
   repoRoot,
   walk,
@@ -45,12 +45,10 @@ function main() {
     'wiki/INDEX.md',
     'wiki/MECHANICS.md',
     'wiki/plans/INDEX.md',
-    'scripts/wiki/graph/data/graph.json',
     'scripts/wiki/navigate.cjs',
     'scripts/wiki/routing.cjs',
     'scripts/wiki/routing-policy.json',
     'scripts/wiki/reconcile-merges.cjs',
-    'scripts/wiki/graph/viewer/routing.js',
   ]) {
     if (!fs.existsSync(path.join(root, required)))
       errors.push(`missing ${required}`);
@@ -144,58 +142,40 @@ function main() {
         `${slash(path.relative(root, file))}: source must not be empty`,
       );
   }
-  if (fs.existsSync(path.join(root, 'scripts/wiki/graph/data/graph.json'))) {
-    try {
-      const graph = JSON.parse(
-        fs.readFileSync(
-          path.join(root, 'scripts/wiki/graph/data/graph.json'),
-          'utf8',
-        ),
-      );
-      if (graph.version !== 1 || graph.wikiRoot !== 'wiki')
-        errors.push('graph schema/root metadata is not current');
-      if (graph.nodes.some(node => !node.id.startsWith('wiki/')))
-        errors.push('graph contains a node outside wiki/');
-      for (const node of graph.nodes) {
-        if (!Number.isInteger(node.bytes) || node.bytes < 0)
-          errors.push(`${node.id}: byte metadata is invalid`);
-        if (!Number.isInteger(node.degree) || node.degree < 0)
-          errors.push(`${node.id}: degree metadata is invalid`);
-        if (!Array.isArray(node.githubRefs))
-          errors.push(`${node.id}: githubRefs metadata is missing`);
-        else {
-          const keys = node.githubRefs.map(githubRefKey);
-          if (new Set(keys).size !== keys.length)
-            errors.push(`${node.id}: duplicate GitHub evidence metadata`);
-          for (const ref of node.githubRefs)
-            if (
-              !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(ref.repository) ||
-              !['pull-request', 'issue'].includes(ref.kind) ||
-              !Number.isSafeInteger(ref.number) ||
-              ref.number < 1 ||
-              ref.url !==
-                `https://github.com/${ref.repository}/${ref.kind === 'pull-request' ? 'pull' : 'issues'}/${ref.number}`
-            )
-              errors.push(`${node.id}: invalid repo-qualified GitHub evidence`);
-        }
+  try {
+    const graph = collect(root, { rejectRetiredConnectionsLinks: true });
+    if (graph.version !== 1 || graph.wikiRoot !== 'wiki')
+      errors.push('graph schema/root metadata is not current');
+    if (graph.nodes.some(node => !node.id.startsWith('wiki/')))
+      errors.push('graph contains a node outside wiki/');
+    for (const node of graph.nodes) {
+      if (!Number.isInteger(node.bytes) || node.bytes < 0)
+        errors.push(`${node.id}: byte metadata is invalid`);
+      if (!Number.isInteger(node.degree) || node.degree < 0)
+        errors.push(`${node.id}: degree metadata is invalid`);
+      if (!Array.isArray(node.githubRefs))
+        errors.push(`${node.id}: githubRefs metadata is missing`);
+      else {
+        const keys = node.githubRefs.map(githubRefKey);
+        if (new Set(keys).size !== keys.length)
+          errors.push(`${node.id}: duplicate GitHub evidence metadata`);
+        for (const ref of node.githubRefs)
+          if (
+            !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(ref.repository) ||
+            !['pull-request', 'issue'].includes(ref.kind) ||
+            !Number.isSafeInteger(ref.number) ||
+            ref.number < 1 ||
+            ref.url !==
+              `https://github.com/${ref.repository}/${ref.kind === 'pull-request' ? 'pull' : 'issues'}/${ref.number}`
+          )
+            errors.push(`${node.id}: invalid repo-qualified GitHub evidence`);
       }
-      for (const problem of policyProblems(loadPolicy(), graph))
-        errors.push(`routing policy: ${problem}`);
-    } catch (error) {
-      errors.push(`invalid graph JSON: ${error.message}`);
     }
+    for (const problem of policyProblems(loadPolicy(), graph))
+      errors.push(`routing policy: ${problem}`);
+  } catch (error) {
+    errors.push(`invalid wiki relationships: ${error.message}`);
   }
-  const graph = spawnSync(
-    process.execPath,
-    [
-      path.join(root, 'scripts/wiki/build-graph.cjs'),
-      '--check',
-      '--repo',
-      root,
-    ],
-    { cwd: root, encoding: 'utf8' },
-  );
-  if (graph.status !== 0) errors.push((graph.stderr || graph.stdout).trim());
   if (errors.length) {
     for (const error of errors) console.error(`FAIL ${error}`);
     return 2;

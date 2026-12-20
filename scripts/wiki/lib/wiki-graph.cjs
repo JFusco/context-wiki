@@ -34,7 +34,7 @@ function scanForSymlinks(root, directory) {
   return found;
 }
 
-function resolveWikiLink(root, wikiRootRelative, source, href) {
+function resolveWikiLink(root, wikiRootRelative, source, href, rejectRetiredConnectionsLinks = false) {
   const clean = String(href || "").split("#")[0].split("?")[0];
   if (!clean || /^(?:[a-z][a-z0-9+.-]*:|#)/i.test(href)) return null;
   const wikiRoot = path.join(root, wikiRootRelative);
@@ -47,8 +47,46 @@ function resolveWikiLink(root, wikiRootRelative, source, href) {
   if (!path.extname(target)) target += ".md";
   else if (path.extname(target).toLowerCase() !== ".md") return null;
   if (!ensureInside(wikiRoot, target)) return null;
-  if (slash(path.relative(root, target)) === `${wikiRootRelative}/connections.md`) return null;
+  if (!rejectRetiredConnectionsLinks && slash(path.relative(root, target)) === `${wikiRootRelative}/connections.md`) return null;
   return target;
+}
+
+function referencesRetiredConnections(root, wikiRoot, source, parsed, hasAuthoredConnections, archivedPlan) {
+  // Load the strict parser only for validation or migration; existing routers stay headless.
+  const { retiredLinkCandidates } = require("./retired-links.cjs");
+  const retired = path.resolve(root, wikiRoot, "connections.md");
+  const isRetired = (href) => {
+    const resolved = resolveWikiLink(root, wikiRoot, source, href, true);
+    if (resolved === retired) return true;
+    // The ordinary resolver uses lexical containment. Strict validation also
+    // checks case variants of the exact retired path on case-insensitive disks.
+    const clean = String(href || "").split("#")[0].split("?")[0];
+    if (!clean || /^(?:[a-z][a-z0-9+.-]*:|#)/i.test(href)) return false;
+    let target;
+    try {
+      target = clean.startsWith("/") ? path.join(root, decodeURIComponent(clean.slice(1))) : path.resolve(path.dirname(source), decodeURIComponent(clean));
+    } catch { return false; }
+    if (!path.extname(target)) target += ".md";
+    if (target.toLowerCase() !== retired.toLowerCase()) return false;
+    // Case variants are equivalent only when they resolve to the same existing file.
+    const retiredStat = fs.statSync(retired, { bigint: true, throwIfNoEntry: false });
+    const targetStat = fs.statSync(target, { bigint: true, throwIfNoEntry: false });
+    return !!retiredStat && !!targetStat && retiredStat.dev === targetStat.dev && retiredStat.ino === targetStat.ino;
+  };
+  const candidates = retiredLinkCandidates({ raw: parsed.raw, body: parsed.body, archivedPlan });
+  if (candidates.markdown.some((href) => !href.startsWith("//") && isRetired(href))) return true;
+  for (const href of candidates.obsidian) {
+    const note = href.split("#", 1)[0].trim();
+    if (/^connections(?:\.md)?$/i.test(note)) {
+      if (!hasAuthoredConnections) return true;
+      continue;
+    }
+    if (isRetired(href)) return true;
+    if (!/^(?:\.{1,2}\/|[a-z][a-z0-9+.-]*:|#)/i.test(href) &&
+        (isRetired("/" + href.replace(/^\/+/, "")) ||
+         isRetired("/" + wikiRoot + "/" + href.replace(/^\/+/, "")))) return true;
+  }
+  return false;
 }
 
 function frontmatterTarget(root, wikiRoot, type, value) {
@@ -61,7 +99,7 @@ function frontmatterTarget(root, wikiRoot, type, value) {
   return path.join(root, wikiRoot, directory, value.endsWith(".md") ? value : `${value}.md`);
 }
 
-function collect(root, { wikiRoot = "wiki" } = {}) {
+function collect(root, { wikiRoot = "wiki", rejectRetiredConnectionsLinks = false } = {}) {
   const wikiRootRelative = normalizeWikiRoot(wikiRoot);
   const absoluteWikiRoot = path.join(root, wikiRootRelative);
   if (!ensureInside(root, absoluteWikiRoot)) throw new Error("wiki root escapes the repository");
@@ -72,6 +110,8 @@ function collect(root, { wikiRoot = "wiki" } = {}) {
 
   const connectionsId = `${wikiRootRelative}/connections.md`;
   const files = walk(absoluteWikiRoot, (file) => file.endsWith(".md") && slash(path.relative(root, file)) !== connectionsId);
+  const authoredConnections = new Set(files.filter((file) => path.basename(file).toLowerCase() === "connections.md").map((file) => path.dirname(file)));
+  const hasRetiredConnections = rejectRetiredConnectionsLinks && fs.existsSync(path.join(root, connectionsId));
   const idFor = new Map(files.map((file) => [path.resolve(file), slash(path.relative(root, file))]));
   const repository = remoteSlug(root);
   const textFor = new Map();
@@ -112,7 +152,15 @@ function collect(root, { wikiRoot = "wiki" } = {}) {
     const text = textFor.get(file);
     const parsed = splitFrontmatter(text);
     const sourceId = idFor.get(path.resolve(file));
-    for (const match of withoutFencedCode(parsed.body).matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+    const body = withoutFencedCode(parsed.body);
+    if (rejectRetiredConnectionsLinks) {
+      const hasAuthoredConnections = authoredConnections.has(path.dirname(file)) || (!hasRetiredConnections && authoredConnections.size > 0);
+      if (referencesRetiredConnections(root, wikiRootRelative, file, parsed, hasAuthoredConnections, kind(sourceId, wikiRootRelative) === "plan")) {
+        throw new Error(`dangling link: ${sourceId} -> ${connectionsId}`);
+      }
+    }
+    // Keep the legacy relationship model byte-compatible for headless readers and retirement checks.
+    for (const match of body.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
       const target = resolveWikiLink(root, wikiRootRelative, file, match[1]);
       if (target) add(sourceId, target, "link");
     }

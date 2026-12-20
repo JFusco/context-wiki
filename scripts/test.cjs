@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const vm = require("node:vm");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
@@ -29,17 +28,17 @@ function makeGit(name, remote = "") {
 }
 function write(file, body) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body); }
 
-test("package manifest exposes the Sigma graph workflow", () => {
+test("package manifest exposes Markdown-only navigation", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(SKILL, "package.json"), "utf8"));
   assert.equal(manifest.private, true);
   assert.equal(manifest.type, "commonjs");
-  assert.equal(manifest.dependencies.sigma, "3.0.3");
-  assert.equal(manifest.dependencies.graphology, "0.26.0");
+  assert.equal(manifest.dependencies?.sigma, undefined);
+  assert.equal(manifest.dependencies?.graphology, undefined);
   assert.equal(manifest.devDependencies["@commitlint/cli"], "20.5.3");
   assert.equal(manifest.devDependencies["@commitlint/config-conventional"], "20.5.3");
   assert.equal(manifest.engines.node, ">=24.14.0");
-  assert.equal(manifest.scripts["graph:build"], "node scripts/wiki/build-graph.cjs");
-  assert.equal(manifest.scripts["graph:view"], "node scripts/wiki/serve-graph.cjs");
+  assert.equal(manifest.scripts["graph:build"], undefined);
+  assert.equal(manifest.scripts["graph:view"], undefined);
   assert.equal(manifest.scripts["verify:push"], "pnpm run validate");
   assert.equal(manifest.scripts["verify:ci"], "pnpm run test:unit && pnpm run test:tooling && pnpm run validate");
   assert.equal(manifest.scripts.commit, undefined);
@@ -55,7 +54,7 @@ test("package manifest exposes the Sigma graph workflow", () => {
   const quality = fs.readFileSync(path.join(SKILL, ".github/workflows/quality.yml"), "utf8");
   assert.match(quality, /fetch-depth: 0/);
   assert.match(quality, /run: pnpm run verify:ci/);
-  assert.match(quality, /wiki\/\*\|scripts\/wiki\/graph\/data\/graph\.json/);
+  assert.match(quality, /wiki\/\*\)/);
   assert.match(quality, /github\.event\.pull_request\.draft/);
   assert.doesNotMatch(quality, /run: pnpm (?:run )?validate/);
 });
@@ -91,7 +90,7 @@ test("non-Git initialization is complete, valid, and idempotent", () => {
   const first = init(root);
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stderr, /not a Git repository/);
-  for (const relative of ["wiki/INDEX.md", "wiki/MECHANICS.md", "wiki/plans/INDEX.md", "wiki/topics", "wiki/journal", "scripts/wiki/graph/data/graph.json", "AGENTS.md", "CLAUDE.md"]) assert.ok(fs.existsSync(path.join(root, relative)), relative);
+  for (const relative of ["wiki/INDEX.md", "wiki/MECHANICS.md", "wiki/plans/INDEX.md", "wiki/topics", "wiki/journal", "scripts/wiki/navigate.cjs", "AGENTS.md", "CLAUDE.md"]) assert.ok(fs.existsSync(path.join(root, relative)), relative);
   assert.ok(!fs.existsSync(path.join(root, ".cursor/rules/wiki.mdc")), "wiki cursor rule should not be installed");
   for (const [name, needle] of [["AGENTS.md", "## Context wiki"], ["CLAUDE.md", "@AGENTS.md"]]) {
     assert.match(fs.readFileSync(path.join(root, name), "utf8"), new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -100,7 +99,8 @@ test("non-Git initialization is complete, valid, and idempotent", () => {
   assert.match(agents, /direct single-topic history or rationale/);
   assert.match(agents, /Only for a cross-page why, wiring, ownership, or impact question/);
   assert.match(agents, /Never bulk-load `wiki\/`/);
-  assert.match(agents, /Never read generated graph JSON directly/);
+  assert.match(agents, /builds relationships directly from Markdown/);
+  for (const relative of ["scripts/wiki/graph", "scripts/wiki/build-graph.cjs", "scripts/wiki/serve-graph.cjs", "wiki/connections.md"]) assert.ok(!fs.existsSync(path.join(root, relative)), relative);
   assert.match(agents, /ask one focused question/);
   assert.ok(!fs.existsSync(path.join(root, ".github")));
   const before = fs.readFileSync(path.join(root, "wiki/.wiki-kit.json"), "utf8");
@@ -150,7 +150,6 @@ test("headless custom-root install adds navigation without replacing repository 
   assert.match(agents, /navigation only/);
   assert.match(agents, /direct single-topic history or rationale/);
   assert.match(agents, /Only for a cross-page why, wiring, ownership, or impact question/);
-  assert.match(agents, /generated graph JSON/);
   assert.match(agents, /ask one focused question/);
   const route = node(path.join(root, "scripts/wiki/navigate.cjs"), ["--wiki-root", "docs/context", "--intent", "wiring", "--from", "docs/context/INDEX.md", "--to", "docs/context/decision.md"], { cwd: root });
   assert.equal(route.status, 0, route.stderr);
@@ -484,10 +483,8 @@ test("audit requires evidence, archives executed bodies, keeps non-executed rows
   assert.match(ledger, /not-implemented/); assert.match(ledger, new RegExp(hash(bodyC)));
   assert.match(ledger, /Same \\| \\\[title\\\]/);
   for (const row of ledger.split(/\r?\n/).filter((line) => /^\| \d{4}-\d{2}-\d{2} /.test(line))) assert.equal(row.split(/(?<!\\)\|/).length, 7, row);
-  assert.equal(node(path.join(root, "scripts/wiki/build-graph.cjs"), ["--repo", root], { cwd: root }).status, 0);
   assert.equal(node(path.join(root, "scripts/wiki/check.cjs"), ["--repo", root], { cwd: root }).status, 0);
   fs.appendFileSync(path.join(root, "wiki/plans", archives[0]), "tampered\n");
-  assert.equal(node(path.join(root, "scripts/wiki/build-graph.cjs"), ["--repo", root], { cwd: root }).status, 0);
   const tampered = node(path.join(root, "scripts/wiki/check.cjs"), ["--repo", root], { cwd: root });
   assert.equal(tampered.status, 2); assert.match(tampered.stderr, /digest does not match/);
 });
@@ -525,12 +522,15 @@ test("graph is wiki-only, byte-stable, typed, and rejects dangling relationships
     "", "````md", "```", "https://github.com/example/fenced/issues/9", "[missing](../topics/missing.md)", "```js", "````", "",
   ].join("\n"));
   write(path.join(root, "wiki/journal/2026-01-01-runtime.md"), "---\ntopics: [runtime]\nplans: []\n---\n\n# Runtime journal\n\nSee [mechanics](../MECHANICS.md), the non-node [code](../../code.md), [local URI](file:///etc/passwd), and ![an image](../image.png).\n");
-  const build = path.join(root, "scripts/wiki/build-graph.cjs");
-  assert.equal(node(build, ["--repo", root], { cwd: root }).status, 0);
-  const first = fs.readFileSync(path.join(root, "scripts/wiki/graph/data/graph.json"), "utf8");
-  assert.equal(node(build, ["--repo", root], { cwd: root }).status, 0);
-  assert.equal(fs.readFileSync(path.join(root, "scripts/wiki/graph/data/graph.json"), "utf8"), first);
-  const graph = JSON.parse(first);
+  const check = path.join(root, "scripts/wiki/check.cjs");
+  const { collect } = require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs"));
+  const graph = collect(root);
+  assert.deepEqual(collect(root), graph);
+  assert.equal(node(check, ["--repo", root], { cwd: root }).status, 0);
+  const route = node(path.join(root, "scripts/wiki/navigate.cjs"), ["--repo", root, "--intent", "why", "--from", "wiki/journal/2026-01-01-runtime.md", "--to", "wiki/topics/runtime.md"], { cwd: root });
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(route.stdout, /wiki\/topics\/runtime.md/);
+  assert.ok(!fs.existsSync(path.join(root, "scripts/wiki/graph")));
   assert.equal(graph.version, 1);
   assert.equal(graph.wikiRoot, "wiki");
   assert.ok(graph.nodes.every((item) => item.id.startsWith("wiki/")));
@@ -543,18 +543,12 @@ test("graph is wiki-only, byte-stable, typed, and rejects dangling relationships
   assert.deepEqual(runtime.aliases, ["execution engine"]);
   assert.deepEqual(runtime.githubRefs.map((item) => `${item.repository}:${item.kind}:${item.number}`), ["example/one:issue:7", "example/two:pull-request:7"]);
   write(path.join(root, "wiki/journal/broken.md"), "---\ntopics: [missing]\n---\n\n# Broken\n");
-  assert.equal(node(build, ["--repo", root], { cwd: root }).status, 2);
+  assert.equal(node(check, ["--repo", root], { cwd: root }).status, 2);
   fs.unlinkSync(path.join(root, "wiki/journal/broken.md"));
   fs.symlinkSync(path.join(root, "code.md"), path.join(root, "wiki/topics/linked.md"));
-  const linked = node(build, ["--repo", root], { cwd: root });
+  const linked = node(check, ["--repo", root], { cwd: root });
   assert.equal(linked.status, 2); assert.match(linked.stderr, /symbolic links are not allowed/);
-  const viewer = fs.readFileSync(path.join(root, "scripts/wiki/graph/viewer/index.html"), "utf8");
-  for (const id of ["controls", "search", "route-from", "route-to", "show-route", "route-status", "toggle-all", "legend", "reset", "graph", "panel", "p-neighbors", "p-route"]) {
-    assert.match(viewer, new RegExp(`id="${id}"`));
-  }
-  for (const asset of ["/viewer/viewer.css", "/viewer/vendor/graphology.umd.min.js", "/viewer/vendor/graphology-library.min.js", "/viewer/vendor/sigma.min.js", "/viewer/routing.js", "/viewer/viewer.js"]) {
-    assert.match(viewer, new RegExp(`(?:href|src)="${asset.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
-  }
+
 });
 
 test("archived plan repo-file links remain safe and topicless archives fail validation", () => {
@@ -582,20 +576,19 @@ test("archived plan repo-file links remain safe and topicless archives fail vali
   const index = fs.readFileSync(path.join(root, "wiki/plans/INDEX.md"), "utf8");
   const row = `| 2026-01-01 | [Add CONTRIBUTING](./2026-01-01-contributing.md) | implemented | CONTRIBUTING.md shipped | documentation <!-- plan:${planDigest} --> |`;
   fs.writeFileSync(path.join(root, "wiki/plans/INDEX.md"), index.replace(marker, `${row}\n${marker}`));
-  const build = path.join(root, "scripts/wiki/build-graph.cjs");
-  assert.equal(node(build, ["--repo", root], { cwd: root }).status, 0);
-  const graph = JSON.parse(fs.readFileSync(path.join(root, "scripts/wiki/graph/data/graph.json"), "utf8"));
+  const check = path.join(root, "scripts/wiki/check.cjs");
+  assert.equal(node(check, ["--repo", root], { cwd: root }).status, 0);
+  const graph = require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs")).collect(root);
   assert.ok(graph.edges.some((edge) => edge.source.startsWith("wiki/plans/") && edge.target === "wiki/MECHANICS.md"));
   assert.ok(!graph.nodes.some((node) => node.id === "wiki/plans/CONTRIBUTING.md"));
   assert.equal(node(path.join(root, "scripts/wiki/check.cjs"), ["--repo", root], { cwd: root }).status, 0);
   const archive = path.join(root, "wiki/plans/2026-01-01-contributing.md");
   const archived = fs.readFileSync(archive, "utf8");
   write(archive, archived.replace("topics: [documentation]", "topics: [missing]"));
-  const missing = node(build, ["--repo", root], { cwd: root });
+  const missing = node(check, ["--repo", root], { cwd: root });
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /dangling topic: wiki\/plans\/2026-01-01-contributing\.md -> wiki\/topics\/missing\.md/);
   write(archive, archived.replace("topics: [documentation]", "topics: []"));
-  assert.equal(node(build, ["--repo", root], { cwd: root }).status, 0);
   const topicless = node(path.join(root, "scripts/wiki/check.cjs"), ["--repo", root], { cwd: root });
   assert.equal(topicless.status, 2); assert.match(topicless.stderr, /at least one topic is required/);
 });
@@ -890,199 +883,342 @@ test("issue refresh scopes Open threads, caches lookups, and owns only its trail
   assert.doesNotMatch(fs.readFileSync(path.join(externalWiki, "topics", "outside.md"), "utf8"), /wiki-issue-state/);
 });
 
-test("pre-commit does not stage graph output derived from unstaged wiki content", () => {
-  const root = makeGit("precommit"); assert.equal(init(root).status, 0);
-  git(root, ["add", "."]); git(root, ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline"]);
-  const graphFile = path.join(root, "scripts/wiki/graph/data/graph.json");
-  const before = fs.readFileSync(graphFile, "utf8");
-  write(path.join(root, "wiki/topics/unstaged.md"), "# Unstaged\n");
-  write(path.join(root, "code.js"), "export {};\n"); git(root, ["add", "code.js"]);
-  const result = node(path.join(root, "scripts/wiki/pre-commit.cjs"), [], { cwd: root, env: { WIKI_HOME: temp("precommit-home") } });
-  assert.equal(result.status, 0); assert.match(result.stderr, /unstaged wiki changes/);
-  assert.equal(fs.readFileSync(graphFile, "utf8"), before);
-  assert.equal(git(root, ["diff", "--cached", "--name-only"]), "code.js");
-});
-
-test("pre-commit preserves the first status column and skips when status cannot be read", () => {
-  const root = makeGit("precommit-status"); assert.equal(init(root).status, 0);
-  write(path.join(root, "wiki/topics/a-unstaged.md"), "# First topic\n");
-  write(path.join(root, "wiki/topics/z-staged.md"), "# Last topic\n");
-  const build = path.join(root, "scripts/wiki/build-graph.cjs");
-  assert.equal(node(build, [], { cwd: root }).status, 0);
-  git(root, ["add", "."]); git(root, ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline"]);
-  const graphFile = path.join(root, "scripts/wiki/graph/data/graph.json");
-  const before = fs.readFileSync(graphFile, "utf8");
-  write(path.join(root, "wiki/topics/a-unstaged.md"), "# First topic changed only in worktree\n");
-  write(path.join(root, "wiki/topics/z-staged.md"), "# Last topic changed and staged\n");
-  git(root, ["add", "wiki/topics/z-staged.md"]);
-  const status = run("git", ["status", "--porcelain", "--", "wiki"], { cwd: root });
-  assert.match(status.stdout, /^ M wiki\/topics\/a-unstaged\.md\nM  wiki\/topics\/z-staged\.md\n$/);
-  const hook = path.join(root, "scripts/wiki/pre-commit.cjs");
-  const env = { WIKI_HOME: temp("precommit-status-home") };
-  const mixed = node(hook, [], { cwd: root, env });
-  assert.equal(mixed.status, 0);
-  assert.match(mixed.stderr, /unstaged wiki changes/);
-  assert.equal(fs.readFileSync(graphFile, "utf8"), before);
-  assert.equal(git(root, ["diff", "--cached", "--name-only"]), "wiki/topics/z-staged.md");
-
-  write(path.join(root, "wiki/topics/a-unstaged.md"), "# First topic\n");
-  const bin = temp("precommit-status-bin");
-  const gitStub = path.join(bin, "git");
-  const realGit = run("sh", ["-c", "command -v git"]).stdout.trim();
-  write(gitStub, '#!/bin/sh\nif [ "$1" = status ]; then exit 1; fi\nexec "$WIKI_TEST_REAL_GIT" "$@"\n');
-  fs.chmodSync(gitStub, 0o755);
-  const unavailable = node(hook, [], { cwd: root, env: { ...env, PATH: [bin, process.env.PATH].join(path.delimiter), WIKI_TEST_REAL_GIT: realGit } });
-  assert.equal(unavailable.status, 0);
-  assert.match(unavailable.stderr, /could not read wiki status; rebuild skipped/);
-  assert.equal(fs.readFileSync(graphFile, "utf8"), before);
-  assert.equal(git(root, ["diff", "--cached", "--name-only"]), "wiki/topics/z-staged.md");
-});
-
-test("pre-commit rebuilds and stages the graph after a staged wiki deletion", () => {
-  const root = makeGit("precommit-delete"); assert.equal(init(root).status, 0);
-  const topic = path.join(root, "wiki/topics/deleted.md");
-  write(topic, "# Deleted topic\n");
-  assert.equal(node(path.join(root, "scripts/wiki/build-graph.cjs"), [], { cwd: root }).status, 0);
-  git(root, ["add", "."]); git(root, ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline"]);
-  fs.unlinkSync(topic); git(root, ["add", "-u", "--", "wiki/topics/deleted.md"]);
-  const result = node(path.join(root, "scripts/wiki/pre-commit.cjs"), [], { cwd: root, env: { WIKI_HOME: temp("precommit-delete-home") } });
-  assert.equal(result.status, 0, result.stderr);
-  const stagedGraph = JSON.parse(git(root, ["show", ":scripts/wiki/graph/data/graph.json"]));
-  assert.ok(!stagedGraph.nodes.some((item) => item.id === "wiki/topics/deleted.md"));
-  assert.match(git(root, ["diff", "--cached", "--name-only"]), /scripts\/wiki\/graph\/data\/graph\.json/);
-});
-
-test("graph server resolver refuses traversal and symbolic-link disclosure", () => {
-  const root = temp("server"); assert.equal(init(root).status, 0);
-  const graphRoot = fs.realpathSync(path.join(root, "scripts/wiki/graph"));
-  const secret = path.join(temp("server-secret"), "secret.txt"); write(secret, "secret\n");
-  const graphFile = path.join(graphRoot, "data/graph.json"); fs.unlinkSync(graphFile); fs.symlinkSync(secret, graphFile);
-  const build = node(path.join(root, "scripts/wiki/build-graph.cjs"), ["--repo", root], { cwd: root });
-  assert.equal(build.status, 2); assert.match(build.stderr, /output path contains a symbolic link/); assert.equal(fs.readFileSync(secret, "utf8"), "secret\n");
-  fs.unlinkSync(graphFile); assert.equal(node(path.join(root, "scripts/wiki/build-graph.cjs"), ["--repo", root], { cwd: root }).status, 0);
-  fs.symlinkSync(secret, path.join(graphRoot, "leak.txt"));
-  const { resolveRequest } = require(path.join(root, "scripts/wiki/serve-graph.cjs"));
-  assert.equal(resolveRequest(graphRoot, "/leak.txt"), null);
-  assert.equal(resolveRequest(graphRoot, "/../../etc/passwd"), null);
-  assert.equal(resolveRequest(graphRoot, "/data/graph.json"), path.join(graphRoot, "data/graph.json"));
-  assert.equal(resolveRequest(graphRoot, "/viewer/viewer.css"), path.join(graphRoot, "viewer/viewer.css"));
-  assert.equal(resolveRequest(graphRoot, "/viewer.css"), null);
-});
-
-test("graph server selects the next port unless a port was explicitly requested", async () => {
-  const { EventEmitter } = require("node:events");
-  const root = temp("server-port");
+test("advisory pre-commit leaves the index and uncommitted wiki intact", () => {
+  const root = makeGit("precommit-markdown");
   assert.equal(init(root).status, 0);
-  const graphRoot = fs.realpathSync(path.join(root, "scripts/wiki/graph"));
-  const { listen } = require(path.join(root, "scripts/wiki/serve-graph.cjs"));
-  class FakeServer extends EventEmitter {
-    listen(port, host, callback) {
-      this.port = port;
-      queueMicrotask(() => {
-        if (port === 4173) this.emit("error", Object.assign(new Error("occupied"), { code: "EADDRINUSE" }));
-        else callback();
-      });
+  git(root, ["add", "."]);
+  git(root, ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline"]);
+  const topic = path.join(root, "wiki/topics/unstaged.md");
+  write(topic, "# Unstaged\n");
+  write(path.join(root, "code.js"), "export {};\n");
+  git(root, ["add", "code.js"]);
+  const result = node(path.join(root, "scripts/wiki/pre-commit.cjs"), [], { cwd: root, env: { WIKI_HOME: temp("precommit-home") } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(root, ["diff", "--cached", "--name-only"]), "code.js");
+  assert.equal(fs.readFileSync(topic, "utf8"), "# Unstaged\n");
+  assert.ok(!fs.existsSync(path.join(root, "scripts/wiki/graph")));
+  assert.ok(!fs.existsSync(path.join(root, "wiki/connections.md")));
+});
+
+function writeLegacyOutputs(root) {
+  const graph = require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs")).collect(root);
+  const counts = graph.counts.byType;
+  const summary = [
+    "# Wiki connections", "", "Generated by `node scripts/wiki/build-graph.cjs`. Do not edit by hand.", "",
+    "- Indexes: " + (counts.index || 0), "- Topics: " + (counts.topic || 0),
+    "- Journals: " + (counts.journal || 0), "- Plans: " + (counts.plan || 0),
+    "- Relationships: " + graph.edges.length, "", "## Relationships", "",
+    ...graph.edges.map((edge) => `- [${edge.source}](../${edge.source}) → [${edge.target}](../${edge.target}) (${edge.type})`),
+    "",
+  ].join("\n");
+  const outputs = new Map([
+    [path.join(root, "scripts/wiki/graph/data/graph.json"), JSON.stringify(graph, null, 2) + "\n"],
+    [path.join(root, "wiki/connections.md"), summary],
+  ]);
+  for (const [file, bytes] of outputs) write(file, bytes);
+  return outputs;
+}
+
+test("full upgrade retires exact legacy output and preserves modified output", () => {
+  const root = temp("legacy-graph-upgrade");
+  assert.equal(init(root).status, 0);
+  const manifestFile = path.join(root, "wiki/.wiki-kit.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  const oldBuild = path.join(root, "scripts/wiki/build-graph.cjs");
+  const oldViewer = path.join(root, "scripts/wiki/graph/viewer/index.html");
+  const output = path.join(root, "scripts/wiki/graph/data/graph.json");
+  const connections = path.join(root, "wiki/connections.md");
+  const sha = (bytes) => require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+  for (const [file, relative] of [[oldBuild, "scripts/wiki/build-graph.cjs"], [oldViewer, "scripts/wiki/graph/viewer/index.html"]]) {
+    write(file, "legacy asset");
+    manifest.files[relative] = sha("legacy asset");
+  }
+  write(manifestFile, JSON.stringify(manifest));
+  const graph = require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs")).collect(root);
+  const exact = JSON.stringify(graph, null, 2) + "\n";
+  write(output, exact);
+  write(connections, "Personal notes\n");
+  const guide = path.join(root, "AGENTS.md");
+  write(guide, "# Existing guidance\n");
+  const conflict = init(root);
+  assert.equal(conflict.status, 2);
+  assert.equal(fs.readFileSync(guide, "utf8"), "# Existing guidance\n");
+  assert.match(conflict.stderr, /stale or modified/);
+  assert.equal(fs.readFileSync(output, "utf8"), exact);
+  assert.equal(fs.readFileSync(connections, "utf8"), "Personal notes\n");
+  assert.ok(fs.existsSync(oldViewer));
+  const linkedPage = path.join(root, "wiki/topics/linked-summary.md");
+  const check = path.join(root, "scripts/wiki/check.cjs");
+  const { collect } = require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs"));
+  const { retiredLinkCandidates } = require(path.join(root, "scripts/wiki/lib/retired-links.cjs"));
+  assert.deepEqual(retiredLinkCandidates({ raw: "", body: "[[Summary]]" }), { markdown: [], obsidian: ["Summary"] });
+  const links = [
+    "[Summary](../connections.md)",
+    "[Local](/wiki/connections.md)",
+    "[[Summary]](../connections.md)",
+    '[Summary](../connections.md "Details")',
+    "[Summary](../connections.md 'Details')",
+    "[Summary](../connections.md (Details))",
+    "[Summary](<../connections.md>)",
+    '[Summary](<../connections.md> "Details")',
+    '[Summary](../connections.md "See \\"Relationships\\" here")',
+    '[Summary](<../connections.md> "See \\"Relationships\\" here")',
+    "[Summary][legacy]\n\n[legacy]: ../connections.md",
+    '[Summary][legacy]\n\n[legacy]:\n  <../connections.md> "Details"',
+    "[[connections]]",
+    "[[connections.md#Relationships|Summary]]",
+    "[[wiki/connections]]",
+    "[[../connections]]",
+    "Example `unclosed [Summary](../connections.md)",
+    "[Summary with `code`](../connections.md)",
+    '[Summary [legacy]](../connections.md "Details")',
+    "> [Summary][legacy]\n>\n> [legacy]: ../connections.md",
+    "[[connections\\|Summary]]",
+    "- ```md\n  example\n  ```\n\n[Summary](../connections.md)",
+    "- [legacy]: ../connections.md\n\n[Summary][legacy]",
+    "`<!--` [Summary](../connections.md) `-->`",
+    "# Example `\n[Summary](../connections.md) and `code`",
+    "# Examples\n\n---\n[[connections]]",
+    "```md\n> ```\n```\n\n[Summary](../connections.md)",
+    "- > [legacy]: ../connections.md\n\n[Summary][legacy]",
+    "```example``` [Summary](../connections.md)",
+    "<!--\n```md\n-->\n\n[Summary](../connections.md)",
+    "\\<!-- [Summary](../connections.md) -->",
+    "Example `\n===\n[Summary](../connections.md) and `code`",
+    "\\[[ is the start of [[connections\\|Summary]]",
+    String.raw`[Summary](../connections\.md "Details")`,
+    String.raw`[Summary](<../connections\.md> "Details")`,
+    "[Summary][legacy]\n\n[legacy]: ../connections\\.md",
+    "Text `example\n%%`\n\n[Summary](../connections.md)\n\n%% hidden %%",
+    "Text %% hidden\n%%\n\n[Summary](../connections.md)\n\n%% hidden %%",
+    "%%\nhidden\n%% [See\nsummary](../connections.md)",
+    "Intro\n%%\n\nHidden\n\n%%\n\n[Summary](../connections.md)\n\n%% note %%",
+    "%%\nhidden\n%% <!-- note --> [Summary](../connections.md)",
+    "%%\nhidden\n%% <!-- note --> [[connections]]",
+  ];
+  write(linkedPage, "# Authored link\n");
+  const plan = path.join(root, "historical-plan.md");
+  write(plan, "# Historical references\n\n" + links.join("\n\n") + "\n");
+  const archive = node(path.join(root, "scripts/wiki/archive-plan.cjs"), [
+    plan, "--status", "implemented", "--evidence", "fixture", "--topic", "linked-summary", "--date", "2026-01-01",
+  ], { cwd: root });
+  assert.equal(archive.status, 0, archive.stderr);
+
+  const sourceId = "wiki/topics/linked-summary.md";
+  function assertBlocked(source, label) {
+    const legacy = writeLegacyOutputs(root);
+    const dangling = `dangling link: ${source} -> wiki/connections.md`;
+    assert.ok(!collect(root).edges.some((edge) => edge.target === "wiki/connections.md"), label);
+    assert.throws(() => collect(root, { rejectRetiredConnectionsLinks: true }), { message: dangling }, label);
+    const invalid = node(check, [], { cwd: root });
+    assert.equal(invalid.status, 2, label);
+    assert.ok(invalid.stderr.includes(dangling), invalid.stderr);
+    for (const args of [["--dry-run"], []]) {
+      const linked = init(root, args);
+      assert.equal(linked.status, 2, label);
+      assert.ok(linked.stderr.includes(dangling), linked.stderr);
+      for (const [file, bytes] of legacy) assert.equal(fs.readFileSync(file, "utf8"), bytes, file);
+      assert.ok(fs.existsSync(oldBuild));
+      assert.ok(fs.existsSync(oldViewer));
+      assert.equal(fs.readFileSync(guide, "utf8"), "# Existing guidance\n");
     }
   }
-  const fallback = await listen(graphRoot, 4173, true, () => new FakeServer());
-  assert.equal(fallback.port, 4174);
-  await assert.rejects(listen(graphRoot, 4173, false, () => new FakeServer()), (error) => error.code === "EADDRINUSE");
+  for (const link of links) {
+    write(linkedPage, "# Authored link\n\n" + link + "\n");
+    assertBlocked(sourceId, link);
+  }
+  const caseVariant = path.join(root, "wiki/Connections.md");
+  const caseVariantLinks = ["[[../Connections.md]]", "[[wiki/Connections]]"];
+  const caseRootLinks = ["[Summary](/Wiki/connections.md)", "[Summary](../../Wiki/connections.md)", "[[Wiki/connections]]"];
+  if (fs.existsSync(caseVariant)) {
+    for (const link of [...caseVariantLinks, ...caseRootLinks]) {
+      write(linkedPage, "# Authored link\n\n" + link + "\n");
+      assertBlocked(sourceId, link);
+    }
+  } else {
+    write(caseVariant, "# Distinct authored note\n");
+    write(linkedPage, "# Authored link\n\n" + caseVariantLinks.join("\n\n") + "\n\n[Authored](../Connections.md)\n");
+    const legacy = writeLegacyOutputs(root);
+    const strict = collect(root, { rejectRetiredConnectionsLinks: true });
+    assert.ok(strict.edges.some((edge) => edge.source === sourceId && edge.target === "wiki/Connections.md"));
+    assert.deepEqual(strict, collect(root));
+    assert.equal(node(check, [], { cwd: root }).status, 0);
+    assert.equal(init(root, ["--dry-run"]).status, 1);
+    for (const [file, bytes] of legacy) assert.equal(fs.readFileSync(file, "utf8"), bytes, file);
+    assert.equal(fs.readFileSync(caseVariant, "utf8"), "# Distinct authored note\n");
+    fs.unlinkSync(caseVariant);
+  }
+  for (const related of ['"[[connections]]"', '"[[connections#Relationships]]"', "'Earlier # [[connections#Relationships]]'"]) {
+    write(linkedPage, `---\nrelated: ${related}\n---\n# Authored property\n`);
+    assertBlocked(sourceId, related);
+  }
+  write(linkedPage, "# Authored link\n");
+  const archivedId = "wiki/plans/" + fs.readdirSync(path.join(root, "wiki/plans")).find((file) => file !== "INDEX.md");
+  const archivedFile = path.join(root, archivedId);
+  const archivedBody = fs.readFileSync(archivedFile, "utf8");
+  writeLegacyOutputs(root);
+  assert.deepEqual(collect(root, { rejectRetiredConnectionsLinks: true }), collect(root));
+  write(archivedFile, archivedBody.replace("\n---\n", '\nrelated: "[[wiki/connections]]"\n---\n'));
+  assertBlocked(archivedId, "archived plan property");
+  write(archivedFile, archivedBody);
+  write(linkedPage, [
+    "---", "status: active # formerly [[connections]]", "---", "",
+    "# Authored examples", "",
+    "`[Summary](../connections.md)`",
+    '``Example ` [Summary](<../connections.md> "Details")``',
+    "`[[connections]]`",
+    "`Example\n[legacy]: ../connections.md`", "",
+    "\\[Summary](../connections.md)", "",
+    "    [Summary](../connections.md)", "    [[connections]]", "",
+    "```md", "[Summary](../connections.md)", "[[connections]]", "```", "",
+    "- ```md", "  [[connections]]", "  ```", "",
+    "<!-- [Summary](../connections.md) -->", "",
+    "%% old [[connections]] %%", "",
+    "Intro", "%%", "", "[Summary](../connections.md)", "", "%%", "",
+    "%%", "", "[[connections]]", "[Summary](../connections.md)", "", "%%", "",
+    "---", "    [[connections]]", "",
+    "[External](https://example.test/wiki/connections.md)", "",
+    "[External](//wiki/connections.md)", "",
+  ].join("\n"));
+  const literals = fs.readFileSync(linkedPage, "utf8");
+  const literalOutputs = writeLegacyOutputs(root);
+  assert.deepEqual(collect(root, { rejectRetiredConnectionsLinks: true }), collect(root));
+  assert.equal(node(check, [], { cwd: root }).status, 0);
+  assert.equal(init(root, ["--dry-run"]).status, 1);
+  for (const [file, bytes] of literalOutputs) assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  const namedTopic = path.join(root, "wiki/topics/connections.md");
+  write(namedTopic, "# Authored connections note\n");
+  write(linkedPage, "# Authored link\n\n[[wiki/connections]]\n");
+  assertBlocked(sourceId, "explicit summary link with authored sibling");
+  write(linkedPage, literals + "\n[[connections]]\n");
+  const legacy = writeLegacyOutputs(root);
+  assert.deepEqual(collect(root, { rejectRetiredConnectionsLinks: true }), collect(root));
+  assert.equal(node(check, [], { cwd: root }).status, 0);
+  const dryRun = init(root, ["--dry-run"]);
+  assert.equal(dryRun.status, 1, dryRun.stderr);
+  for (const [file, bytes] of legacy) assert.equal(fs.readFileSync(file, "utf8"), bytes, file);
+  const upgraded = init(root);
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  for (const file of [oldBuild, oldViewer, output, connections]) assert.ok(!fs.existsSync(file), file);
+  assert.equal(fs.readFileSync(namedTopic, "utf8"), "# Authored connections note\n");
+  assert.equal(init(root, ["--dry-run"]).status, 0);
+  assert.equal(node(check, [], { cwd: root }).status, 0);
+  write(linkedPage, "# Authored link\n\n[Connections](../connections.md)\n");
+  const missing = node(check, [], { cwd: root });
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /dangling link/);
+  assert.doesNotThrow(() => require(path.join(root, "scripts/wiki/lib/wiki-graph.cjs")).collect(root));
+  write(linkedPage, "# Authored link\n\n[[connections]]\n");
+  assert.equal(node(check, [], { cwd: root }).status, 0);
+  fs.unlinkSync(namedTopic);
+  assert.equal(node(check, [], { cwd: root }).status, 2);
+  write(linkedPage, literals);
+  const nextManifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  nextManifest.files["scripts/wiki/graph/viewer/index.html"] = sha("original");
+  write(manifestFile, JSON.stringify(nextManifest));
+  write(oldViewer, "local edit");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const modified = init(root);
+    assert.equal(modified.status, 2);
+    assert.match(modified.stderr, /removed from kit; local modifications/);
+    assert.equal(fs.readFileSync(oldViewer, "utf8"), "local edit");
+  }
+  fs.unlinkSync(oldViewer);
+  fs.symlinkSync(path.join(root, "missing-target"), oldViewer);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const modified = init(root);
+    assert.equal(modified.status, 2);
+    assert.match(modified.stderr, /removed from kit; symlink path/);
+    assert.ok(fs.lstatSync(oldViewer).isSymbolicLink());
+  }
 });
 
-test("Sigma viewer matches the reference shell, runs ForceAtlas2, and applies search/type/focus reducers", async () => {
-  const source = fs.readFileSync(path.join(SKILL, "assets/repository/scripts/wiki/graph/viewer/viewer.js"), "utf8");
-  const routingSource = fs.readFileSync(path.join(SKILL, "assets/repository/scripts/wiki/graph/viewer/routing.js"), "utf8");
-  function element() {
-    const classes = new Set();
-    return {
-      value: "", textContent: "", className: "", dataset: {}, style: {}, children: [], listeners: {},
-      classList: {
-        add: (...names) => names.forEach((name) => classes.add(name)),
-        remove: (...names) => names.forEach((name) => classes.delete(name)),
-        toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name),
-        contains: (name) => classes.has(name),
-      },
-      addEventListener(name, fn) { this.listeners[name] = fn; },
-      append(...children) { this.children.push(...children); },
-      appendChild(child) { this.children.push(child); return child; },
-      replaceChildren(...children) { this.children = children; },
-      setAttribute(name, value) { this[name] = value; },
-    };
+test("legacy graph callers must be replaceable before retiring the builder", () => {
+  const root = makeGit("legacy-workflow", "https://github.com/example/wiki-fixture.git");
+  assert.equal(init(root).status, 0);
+  const manifestFile = path.join(root, "wiki/.wiki-kit.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  const oldBuild = path.join(root, "scripts/wiki/build-graph.cjs");
+  const sha = (bytes) => require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+  const callers = new Map([
+    [".github/workflows/wiki-sync.yml", null],
+    [".github/workflows/wiki-issue-sync.yml", null],
+    ["scripts/wiki/check.cjs", '#!/usr/bin/env node\nrequire("node:child_process").spawnSync(process.execPath, ["scripts/wiki/build-graph.cjs", "--check"]);\n'],
+    ["scripts/wiki/pre-commit.cjs", '#!/usr/bin/env node\nrequire("node:child_process").spawnSync(process.execPath, ["scripts/wiki/build-graph.cjs"]);\n'],
+  ]);
+  write(oldBuild, "legacy");
+  manifest.files["scripts/wiki/build-graph.cjs"] = sha("legacy");
+  for (const [relative, script] of callers) {
+    const file = path.join(root, relative);
+    const legacy = script ?? fs.readFileSync(file, "utf8").replace(
+      "node scripts/wiki/check.cjs", "node scripts/wiki/build-graph.cjs\n          node scripts/wiki/check.cjs",
+    );
+    callers.set(relative, legacy);
+    write(file, legacy);
+    manifest.files[relative] = sha(legacy);
   }
-  const ids = ["stats", "search", "legend", "reset", "toggle-all", "panel-close", "panel", "graph", "p-label", "p-type", "p-meta", "p-neighbors", "route-from", "route-to", "show-route", "route-status", "node-panel", "route-panel", "p-route"];
-  const elements = Object.fromEntries(ids.map((id) => [id, element()]));
-  const document = {
-    querySelector: (selector) => elements[selector.slice(1)],
-    querySelectorAll: (selector) => selector === ".legend-item" ? elements.legend.children : [],
-    createElement: () => element(),
-  };
-  class MultiGraph {
-    constructor() { this.nodes = new Map(); this.edges = new Map(); }
-    get order() { return this.nodes.size; }
-    addNode(id, attrs) { this.nodes.set(id, attrs); }
-    hasNode(id) { return this.nodes.has(id); }
-    addEdgeWithKey(id, source, target, attrs) { this.edges.set(id, { source, target, attrs }); }
-    degree(id) { return [...this.edges.values()].filter((edge) => edge.source === id || edge.target === id).length; }
-    forEachNode(fn) { for (const [id, attrs] of this.nodes) fn(id, attrs); }
-    setNodeAttribute(id, name, value) { this.nodes.get(id)[name] = value; }
-    extremities(id) { const edge = this.edges.get(id); return [edge.source, edge.target]; }
+  write(manifestFile, JSON.stringify(manifest));
+  const guide = path.join(root, "AGENTS.md");
+  const claude = path.join(root, "CLAUDE.md");
+  const hook = path.join(root, ".githooks/pre-commit");
+  write(guide, "# Existing guidance\n");
+  write(claude, "# Existing Claude guidance\n");
+  write(hook, "#!/usr/bin/env sh\n# wiki-skill:start\necho legacy\n# wiki-skill:end\n");
+  const preserved = new Map([...writeLegacyOutputs(root), ...[oldBuild, manifestFile, guide, claude, hook].map(
+    (file) => [file, fs.readFileSync(file, "utf8")],
+  )]);
+  function assertBlocked(relative, args) {
+    const blocked = init(root, args);
+    assert.equal(blocked.status, 2, blocked.stderr);
+    assert.ok(blocked.stderr.includes(relative + " (legacy graph dependency"), blocked.stderr);
+    assert.doesNotMatch(blocked.stdout, /^- /m);
+    for (const [file, bytes] of preserved) assert.equal(fs.readFileSync(file, "utf8"), bytes, file);
+    assert.equal(git(root, ["config", "--local", "core.hooksPath"]), ".githooks");
   }
-  let renderer, circularCalls = 0, forceCalls = 0;
-  class Sigma {
-    constructor(graph, target, settings) { this.graph = graph; this.target = target; this.settings = settings; this.handlers = {}; renderer = this; }
-    refresh() {}
-    on(name, fn) { this.handlers[name] = fn; }
-    getCamera() { return { animate() {}, animatedReset() {} }; }
-    getNodeDisplayData(id) { return this.graph.nodes.get(id); }
+  for (const args of [["--no-github", "--dry-run"], ["--no-github"]]) {
+    assertBlocked(".github/workflows/wiki-sync.yml", args);
   }
-  const nodes = ["index", "topic", "journal", "plan"].map((type, i) => ({ id: `wiki/${type}-${i}.md`, label: type, type, aliases: [], githubRefs: type === "topic" ? [{ repository: "example/repo", kind: "issue", number: 7, url: "https://github.com/example/repo/issues/7" }] : [], bytes: 100 + i, degree: type === "topic" || type === "plan" ? 1 : 0, x: i, y: i, size: 8 }));
-  const edges = [{ id: "edge-1", source: "wiki/topic-1.md", target: "wiki/plan-3.md", type: "topic", relation: "topic" }];
-  const policy = { edgeCosts: { topic: 1, plan: 1, link: 3 }, hubPenalty: 0.5, bytePenaltyPerKiB: 0.05, excludedIntermediateTypes: ["index"] };
-  const window = {};
-  const context = {
-    fetch: async (url) => ({ ok: true, json: async () => String(url).includes("routing-policy") ? policy : ({ nodes, edges }) }),
-    graphology: { MultiGraph },
-    graphologyLibrary: {
-      layout: { circular: { assign() { circularCalls++; } } },
-      layoutForceAtlas2: { inferSettings: () => ({}), assign() { forceCalls++; } },
-    },
-    Sigma, document, window, console, Map, Set,
-  };
-  vm.runInNewContext(routingSource, context);
-  vm.runInNewContext(source, context);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(window.WikiRouting.normalizeGithubQuery("https://github.com/example/repo/issues/9007199254740993?x=1"), "https://github.com/example/repo/issues/9007199254740993?x=1");
-  assert.equal(window.WikiRouting.validPolicy(policy, { nodes, edges }), true);
-  assert.equal(window.WikiRouting.validPolicy({ ...policy, excludedIntermediateTypes: "index" }, { nodes, edges }), false);
-  assert.equal(window.WikiRouting.validPolicy({ ...policy, excludedIntermediateTypes: [null] }, { nodes, edges }), false);
-  assert.equal(window.WikiRouting.validPolicy({ ...policy, edgeCosts: { plan: 1 } }, { nodes, edges }), false);
-  assert.equal(window.WikiRouting.shortestPath({ nodes, edges }, nodes[1].id, nodes[3].id, { ...policy, edgeCosts: { plan: 1 } }), null);
-  assert.equal(renderer.graph.nodes.size, 4);
-  assert.equal(circularCalls, 1);
-  assert.equal(forceCalls, 1);
-  elements.search.listeners.input({ target: { value: "https://github.com/Example/Repo/issues/7?x=1#note" } });
-  assert.equal(renderer.settings.nodeReducer("wiki/topic-1.md", renderer.graph.nodes.get("wiki/topic-1.md")).label, "topic");
-  assert.equal(renderer.settings.nodeReducer("wiki/plan-3.md", renderer.graph.nodes.get("wiki/plan-3.md")).label, "");
-  elements.search.listeners.input({ target: { value: "example/repo#7" } });
-  assert.equal(renderer.settings.nodeReducer("wiki/topic-1.md", renderer.graph.nodes.get("wiki/topic-1.md")).label, "topic");
-  assert.equal(renderer.settings.nodeReducer("wiki/plan-3.md", renderer.graph.nodes.get("wiki/plan-3.md")).label, "");
-  elements.search.listeners.input({ target: { value: "topic" } });
-  assert.equal(renderer.settings.nodeReducer("wiki/plan-3.md", renderer.graph.nodes.get("wiki/plan-3.md")).label, "");
-  const topicLegend = elements.legend.children.find((item) => item.dataset.type === "topic");
-  topicLegend.listeners.click();
-  assert.equal(renderer.settings.nodeReducer("wiki/topic-1.md", renderer.graph.nodes.get("wiki/topic-1.md")).hidden, true);
-  renderer.handlers.clickNode({ node: "wiki/topic-1.md" });
-  assert.equal(elements["p-label"].textContent, "topic");
-  assert.equal(elements.panel.classList.contains("hidden"), false);
-  assert.equal(window.WikiGraph.state.focus, "wiki/topic-1.md");
-  elements["route-from"].value = "wiki/topic-1.md";
-  elements["route-to"].value = "wiki/plan-3.md";
-  elements["show-route"].listeners.click();
-  assert.deepEqual([...window.WikiGraph.state.routeNodes], ["wiki/topic-1.md", "wiki/plan-3.md"]);
-  assert.match(elements["route-status"].textContent, /Authority: wiki\/topic-1\.md → wiki\/plan-3\.md.*2 file\(s\).*204 B/);
-  assert.match(elements["p-route"].children[0].textContent, /query match.*source: wiki\/topic-1\.md.*101 B/);
-  assert.match(elements["p-route"].children[1].textContent, /→ topic.*target: wiki\/plan-3\.md.*103 B/);
-  assert.doesNotMatch(source, /innerHTML/);
+  for (const [relative, legacy] of callers) {
+    const file = path.join(root, relative);
+    write(file, legacy + "\n");
+    for (const args of [["--github", "--dry-run"], ["--github"]]) {
+      assertBlocked(relative, args);
+      for (const [caller, original] of callers) {
+        assert.equal(fs.readFileSync(path.join(root, caller), "utf8"), original + (caller === relative ? "\n" : ""), caller);
+      }
+    }
+    write(file, legacy);
+  }
+  const dryRun = init(root, ["--github", "--dry-run"]);
+  assert.equal(dryRun.status, 1, dryRun.stderr);
+  for (const [file, bytes] of preserved) assert.equal(fs.readFileSync(file, "utf8"), bytes, file);
+  const upgraded = init(root, ["--github"]);
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  assert.equal(fs.existsSync(oldBuild), false);
+  for (const relative of ["scripts/wiki/graph/data/graph.json", "wiki/connections.md"]) assert.ok(!fs.existsSync(path.join(root, relative)), relative);
+  for (const relative of callers.keys()) {
+    assert.deepEqual(fs.readFileSync(path.join(root, relative)), fs.readFileSync(path.join(SKILL, "assets/repository", relative)));
+  }
+  assert.equal(init(root, ["--no-github"]).status, 0);
+});
+
+test("wiki writer pathspec stages only authored Markdown", () => {
+  const root = makeGit("wiki-writer-pathspec");
+  assert.equal(init(root).status, 0);
+  git(root, ["add", "."]);
+  git(root, ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline"]);
+  const paths = [":(glob)wiki/**/*.md", ":(exclude)wiki/connections.md"];
+  write(path.join(root, "wiki/connections.md"), "# Retired generated page\n");
+  fs.appendFileSync(path.join(root, "wiki/.wiki-kit.json"), "\n");
+  assert.equal(git(root, ["status", "--porcelain", "--", ...paths]), "");
+  write(path.join(root, "wiki/topics/new.md"), "# Authored page\n");
+  fs.appendFileSync(path.join(root, "wiki/INDEX.md"), "\nNew note.\n");
+  git(root, ["add", "--", ...paths]);
+  assert.deepEqual(git(root, ["diff", "--cached", "--name-only"]).split("\n"), ["wiki/INDEX.md", "wiki/topics/new.md"]);
+  for (const workflow of ["wiki-sync.yml", "wiki-issue-sync.yml"]) {
+    const code = fs.readFileSync(path.join(SKILL, "assets/repository/.github/workflows", workflow), "utf8");
+    assert.equal(code.split("':(glob)wiki/**/*.md' ':(exclude)wiki/connections.md'").length, 3);
+  }
 });
 
 require("./unit.test.cjs");
