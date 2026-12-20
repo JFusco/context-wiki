@@ -19,7 +19,7 @@ assets/repository/*
 **/*.test.*
 **/*.spec.*
 **/graph/data/
-**/viewer/vendor/
+**/wiki/lib/vendor/
 **/.DS_Store
 **/generated/
 **/__generated__/
