@@ -4,7 +4,7 @@
 // workflow that wrote a conflicting one to rebuild it, once per head. It never commits or pushes:
 // the wiki workflows stay the only writers of bot/wiki-* branches. Run by wiki-sync-merge.yml.
 
-const { execFileSync } = require("node:child_process");
+const { mergeGh } = require("./lib/merge-reads.cjs");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const ACTIONS_BOT = { login: "github-actions[bot]", id: 41898282 };
@@ -29,7 +29,7 @@ const oneLine = (text) => String(text).replace(/[\r\n]+/g, " ");
 const titled = (title, canonical) => title === canonical || title === canonical + SKIP_RELEASE;
 const failed = (results) => results.some((result) => FAILING.has(result.outcome));
 
-const defaultGh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 }).trim();
+const defaultGh = mergeGh();
 
 /** The workflow that writes this PR and its rebuild inputs, or undefined when it is not a canonical wiki PR. */
 function wikiSource(pull) {
@@ -142,6 +142,10 @@ async function mergeWikiSync({ repository = process.env.GITHUB_REPOSITORY, check
   const pages = (endpoint) => json("api", "--paginate", "--slurp", endpoint).flat();
   const base = gh("api", `repos/${repository}`, "--jq", ".default_branch");
   if (!base) throw new Error("The repository default branch is unavailable.");
+  const pulls = pages(`repos/${repository}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100`)
+    .filter((pull) => typeof pull?.head?.ref === "string" && pull.head.ref.startsWith("bot/wiki-"))
+    .sort((left, right) => left.number - right.number);
+  if (!pulls.length) return [];
   const bot = json("api", "user");
   if (!isId(bot?.id)) throw new Error("The BOT_TOKEN account is unavailable.");
   const read = (number) => json("pr", "view", number, "--repo", repository, "--json", VIEW_FIELDS);
@@ -258,14 +262,22 @@ async function mergeWikiSync({ repository = process.env.GITHUB_REPOSITORY, check
       if (current.mergeable === "CONFLICTING") return replayConflict(current, currentTip);
       if (current.baseRefOid !== baseOid || currentTip !== tip) return "moved before merge";
       if (current.mergeable !== "MERGEABLE" || greenState(current, pull.head.sha) !== "passed") return "not ready at merge";
-      gh("pr", "merge", number, "--repo", repository, "--merge", "--match-head-commit", pull.head.sha);
+      try {
+        gh("pr", "merge", number, "--repo", repository, "--merge", "--match-head-commit", pull.head.sha);
+      } catch (error) {
+        // A lost response can follow a completed merge. Never resend here.
+        const after = read(number);
+        if (after.state === "MERGED" && after.headRefOid === pull.head.sha && after.baseRefName === base) return "merged";
+        if (/Base branch was modified/i.test(String(error.stderr || error.message)) &&
+            samePR(after, pull, base) && (after.baseRefOid !== baseOid || baseTip() !== tip)) {
+          return "moved before merge";
+        }
+        throw error;
+      }
       return "merged";
     }
   }
 
-  const pulls = pages(`repos/${repository}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100`)
-    .filter((pull) => typeof pull?.head?.ref === "string" && pull.head.ref.startsWith("bot/wiki-"))
-    .sort((left, right) => left.number - right.number);
   const results = [];
   for (const pull of pulls) {
     let outcome;

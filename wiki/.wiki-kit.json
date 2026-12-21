@@ -3,7 +3,7 @@
   "files": {
     ".github/workflows/wiki-check.yml": "fdec2f9ac64729361b5462cde50049cbed45a8aa2bb24f69e35ee12d277b4260",
     ".github/workflows/wiki-issue-sync.yml": "53467da15b42a74a15d10185b8e60fcda01cd58ce4cb3552a75a25b778fd3ce4",
-    ".github/workflows/wiki-sync-merge.yml": "b1245183e519b979cfbd42493797c9a3b7ad2e9d354da8da4933911a87993417",
+    ".github/workflows/wiki-sync-merge.yml": "73849242a073702615f070c4d68599fe2a3d0c4121d5e9e061a5b6da6f34b143",
     ".github/workflows/wiki-sync.yml": "4656d74b8153c18f74db04f8e34014532036d08e55204ee6779ee16b227a9cea",
     "scripts/wiki/apply-plan-audit.cjs": "f4f34911d47e0c2b60d66d4a24c66445a968ca327ffeaa4364d0e8fad09b5024",
     "scripts/wiki/archive-plan.cjs": "fd1e5e4c896998c4586f972e8c4ebc9243c6ba185439083495382092b132f5a2",
@@ -16,7 +16,7 @@
     "scripts/wiki/lib/github-refs.cjs": "fc4668d0fba3b21fe28fd9fe0d29e9c15c214467432eaac02eb144191c561c1b",
     "scripts/wiki/lib/plans.cjs": "782bd71e016b01d06dc45989bafd5229ab8fc2a600118dbb221bdf4822f547b5",
     "scripts/wiki/lib/wiki-graph.cjs": "467253913e0a4b7fe2c7a2985d5011830d61b0b4f688739126aa9e7e9b492502",
-    "scripts/wiki/merge-wiki-sync.cjs": "4f7ac9ccdd879c9f6a10c2bd9a268344cc1b0a79b35a275d1e6da798f0dba70c",
+    "scripts/wiki/merge-wiki-sync.cjs": "427a131fa33a33b43c71bd7dd13ba8a8549ced3c30907638db9816ce1267be81",
     "scripts/wiki/navigate.cjs": "fb1f28f72a2fc1c71ece2abed25e116539f8177aef19c9b4068e5be59bda3188",
     "scripts/wiki/on-merge-sync.cjs": "d3664fdb391b7deb580721344a14f3b764869aad418ba704025d69f7cd27d771",
     "scripts/wiki/pre-commit.cjs": "2df6db00233eca243513f2e1ab8a9ec0910c8f573b73588adcdc427092f24d0e",
@@ -30,6 +30,7 @@
     "wiki/topics/.gitkeep": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
     "scripts/wiki/lib/retired-links.cjs": "80b27b426c259b4b11deed512b58c26def4bef549bf2e20698c40726a55e34d7",
     "scripts/wiki/lib/vendor/markdown-it.cjs": "477bf88cf6f75fe1d90c7e9f64e6494b4bb5f61c8502a13ac85257ec803f2d1c",
-    "scripts/wiki/lib/vendor/markdown-it-LICENSE.txt": "fb35b3e9b0dfbf5d8db561bf95f45c9c17f98002236af00419e8f306e2e94cd7"
+    "scripts/wiki/lib/vendor/markdown-it-LICENSE.txt": "fb35b3e9b0dfbf5d8db561bf95f45c9c17f98002236af00419e8f306e2e94cd7",
+    "scripts/wiki/lib/merge-reads.cjs": "e1bc8801c03d0552c6076c1e9a4fea49af88889372315ce5010732e7c1991c4f"
   }
 }
