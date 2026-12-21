@@ -208,6 +208,14 @@ function readManifest(file) {
   }
 }
 
+// Use the same slot for SSH and HTTPS checkouts, including linked worktrees.
+function mergeSchedule(bytes, remote) {
+  const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(remote || "")?.[1];
+  if (!slug) return bytes;
+  const minute = 2 + (parseInt(sha(slug.toLowerCase()).slice(0, 6), 16) % 56);
+  return Buffer.from(bytes.toString().replace(/cron: "\d+ /, 'cron: "' + minute + " "));
+}
+
 function installAssets({ root, includeGithub, dryRun, changes, conflicts, headlessNavigation = false }) {
   const manifestPath = headlessNavigation ? path.join(root, "scripts", "wiki", ".navigation-kit.json") : path.join(root, "wiki", ".wiki-kit.json");
   if (hasSymlinkComponent(root, manifestPath)) {
@@ -246,7 +254,10 @@ function installAssets({ root, includeGithub, dryRun, changes, conflicts, headle
     }
     const source = path.join(ASSET_ROOT, rel);
     const target = path.join(root, rel);
-    const sourceBytes = fs.readFileSync(source);
+    let sourceBytes = fs.readFileSync(source);
+    if (rel === ".github/workflows/wiki-sync-merge.yml") {
+      sourceBytes = mergeSchedule(sourceBytes, runGit(["remote", "get-url", "origin"], root));
+    }
     const sourceHash = sha(sourceBytes);
     if (AUTHORED_SEED_FILES.has(rel)) {
       if (hasSymlinkComponent(root, target)) conflicts.push(`${rel} (symlink path)`);
@@ -492,4 +503,4 @@ function main() {
 
 if (require.main === module) process.exit(main());
 
-module.exports = { parseArgs, normalizeWikiRoot, resolveProject, installAssets, installHook, managedAgentsText, navigationGuidance, managedBlockProblem, upsertBlock, upsertClaudeImport, sha, isInside, hasSymlinkComponent, atomicWrite };
+module.exports = { mergeSchedule, parseArgs, normalizeWikiRoot, resolveProject, installAssets, installHook, managedAgentsText, navigationGuidance, managedBlockProblem, upsertBlock, upsertClaudeImport, sha, isInside, hasSymlinkComponent, atomicWrite };

@@ -591,7 +591,7 @@ function wikiMergeFixture({ pulls, files = {}, commits = {}, views = {}, checks 
   const run = (options = {}) => wikiMerge.mergeWikiSync({ repository, checks, gh, wait: async (ms) => { elapsed += ms; }, now: () => elapsed, log: () => {}, ...options });
   const pull = (number, ref, title, body, user = botId) => ({ number, state: "open", draft: false, user: { id: user }, title, body,
     base: { ref: "main" }, head: { ref, sha: head, repo: { full_name: repository } } });
-  return { run, calls, pull, head };
+  return { run, calls, pull, head, gh };
 }
 const merged = (calls) => calls.filter((call) => call[0] === "pr" && call[1] === "merge");
 const dispatched = (calls) => calls.filter((call) => call[0] === "api" && String(call[1]).endsWith("/dispatches"));
@@ -718,3 +718,39 @@ test("wiki merger rebuilds a conflicting maintenance PR through the workflow tha
   assert.deepEqual(dispatched(g.calls).map((call) => call.slice(1)), [["repos/owner/repo/actions/workflows/wiki-issue-sync.yml/dispatches", "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10", "-f", "ref=main"]]);
   assert.equal(wikiMerge.wikiSource({ ...weekly, body: weekly.body.replace("Processed 3", "Processed 4") }), undefined);
 });
+
+test("hourly merge slots are stable per origin across remote formats", () => {
+  const { mergeSchedule } = require("./init-repository.cjs");
+  const bytes = fs.readFileSync(path.join(SKILL, "assets/repository/.github/workflows/wiki-sync-merge.yml"));
+  const https = mergeSchedule(bytes, "https://github.com/Owner/repo.git");
+  assert.deepEqual(https, mergeSchedule(bytes, "git@github.com:owner/repo.git"));
+  assert.notDeepEqual(https, mergeSchedule(bytes, "https://github.com/owner/other"));
+  assert.deepEqual(bytes, mergeSchedule(bytes, null));
+});
+
+test("empty wiki sweeps skip bot identity", async () => {
+  const f = wikiMergeFixture({ pulls: [] });
+  assert.deepEqual(await f.run(), []);
+  assert.equal(f.calls.some(args => args[1] === "user"), false);
+});
+
+test("merge errors require read-back and never cause a second merge attempt", async () => {
+  const pull = numbered(wikiMergeFixture({ pulls: [] }));
+  for (const [after, message, outcome] of [
+    [{ state: "MERGED" }, "lost response", "merged"],
+    [{ baseRefOid: "f".repeat(40) }, "Base branch was modified.", "moved before merge"],
+    [{}, "Base branch was modified.", "error"],
+    [{ state: "MERGED", headRefOid: "e".repeat(40) }, "lost response", "error"],
+    [{}, "permission denied", "error"],
+  ]) {
+    const f = wikiMergeFixture({ pulls: [pull], views: { 12: [{}, {}, {}, after] } });
+    const result = await f.run({ gh: (...args) => {
+      const value = f.gh(...args);
+      if (args[1] === "merge") throw new Error(message);
+      return value;
+    } });
+    assert.equal(result[0].outcome, outcome);
+    assert.equal(merged(f.calls).length, 1);
+  }
+});
+require("./wiki/lib/merge-reads.test.cjs");

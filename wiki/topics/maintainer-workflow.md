@@ -33,3 +33,5 @@ cannot be read. Archived plans may retain historical body links, and their
 declared topics must resolve.
 
 Tracked by [context-wiki issue 28](https://github.com/JFusco/context-wiki/issues/28).
+
+- 2026-12-21 — Stagger hourly discovery, use repository reads, retry only transient reads and check the result of a failed merge before waiting for a fresh evaluation. [Journal](../journal/2026-12-21-wiki-merge-recovery.md)
