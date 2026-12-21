@@ -2,6 +2,8 @@
 date: 2026-12-21
 topics: [maintainer-workflow]
 plans: [2026-12-21-recover-wiki-merges-after-transient-github-errors-2f78dcca9b.md]
+issue: 'https://github.com/jfusco/context-wiki/issues/45'
+issues: ['https://github.com/jfusco/context-wiki/issues/45']
 ---
 # Recover wiki merges after transient GitHub errors
 
