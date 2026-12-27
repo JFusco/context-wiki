@@ -1,1 +1,2 @@
-# Root-only workspace marker.
+packages:
+  - .
