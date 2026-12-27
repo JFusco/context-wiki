@@ -59,29 +59,37 @@ staging. Do not install Graphify agent tool hooks.
 
 ## Git delivery flow
 
-For repository changes that include delivery, complete this sequence:
+For an Office assignment, reuse the supplied issue and follow the assigned
+stage in its worktree. Commit only on the assigned branch when instructed.
+The Office owns pushes, pull requests, board updates, merges and closeout.
+Leave dependency and wiki automation to their designated workflows.
 
-1. Confirm the worktree is safe to switch, then switch to `main` and run
-   `git pull --ff-only` so the branch point is the current remote main.
-2. Create one actionable GitHub issue with the repository's canonical labels
-   using the `github-issue-creator` workflow, and read the saved issue back
-   before creating downstream artifacts.
-3. Create `codex/<issue-number>-<short-slug>` from that updated `main`.
-4. Implement only the issue scope, record an executed plan in the wiki in the
-   same delivery (merge sync journals every substantive merged PR), and run
-   `pnpm run verify:ci`.
-5. Commit with a valid conventional message, then push the issue branch with
-   ordinary Git commands.
-6. Open a pull request with a conventional title and the canonical
-   `.github/pull_request_template.md` body. Keep its level-two headings exactly
-   once and in order; replace every placeholder with meaningful content,
-   include `Closes #<issue-number>`, record verification and risk/rollback,
-   and complete every required checkbox. Run `pnpm run lint:pr` before opening
-   the PR and read the saved PR back afterward.
-7. Stop after the pull request is open and verified. Never merge it, enable
-   auto-merge, delete the delivery branch, or close the issue as part of this
-   flow. Leave review and merging to the user.
+For interactive delivery, follow these steps.
 
+1. Start from current `main`. In a clean checkout switch to `main` and run
+   `git pull --ff-only`. If the checkout is busy or dirty, fetch `origin/main`
+   and create an isolated worktree. Preserve unrelated changes.
+2. Reuse the named issue or create one actionable GitHub issue with the
+   repository's existing labels using `github-issue-creator`. Verify the
+   saved issue and labels. Check for active Office work before taking it.
+3. Create `codex/<issue-number>-<short-slug>` from the updated base.
+4. Implement only the issue scope, record executed plans in the wiki and
+   run the validation commands above. Merge sync journals substantive PRs.
+5. Review staged changes and commit with a scoped Conventional Commit.
+   Push the issue branch with hooks enabled. Never push directly to `main`.
+6. Use a conventional PR title and the exact level-two headings from
+   `.github/pull_request_template.md` once each in order. Replace every
+   placeholder, include `Closes #<issue-number>`, record verification, risk
+   and rollback, and complete each required checkbox. Run `pnpm run lint:pr`
+   before opening the PR. Verify its saved title, body, linked issue and head.
+7. Resolve review findings and verify checks against the final head.
+   The Office merges board assignments after review and successful checks.
+   For interactive work, stop at the verified PR unless the user authorizes
+   merge. Never bypass failing checks or branch protection.
+8. After an authorized merge, verify the merged head, issue closure and board
+   status. Fast-forward the primary checkout when safe. Remove only clean
+   temporary worktrees and delivery branches still at the merged head.
+   Preserve local changes, advanced branches and evidence. Report leftovers.
 
 <!-- wiki-skill:start -->
 ## Context wiki
