@@ -10,6 +10,9 @@ const { splitFrontmatter, scalar, titleFromBody } = require("./frontmatter.cjs")
 const PLAN_PATH = /(^|\/)(plans?|docs\/plans?|\.claude\/plans?|\.cursor\/plans?)\/.*\.md$/i;
 const CODEX_PATH = /^\d{4}(\/\d{2}){0,2}$|^(\d{4}\/\d{2}\/\d{2}\/)?rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl(\.zst)?$/;
 const SESSION_EVENTS = new Set(["session_meta", "response_item", "event_msg"]);
+const TEXT_PARTS = new Set([undefined, "text", "input_text", "output_text"]);
+const MEDIA_PARTS = new Set(["input_image", "input_audio"]);
+const MESSAGE_ROLES = new Set(["assistant", "user", "system", "developer", "tool"]);
 const MAX_GAP_LINES = 10;
 
 function cleanCursor(text) {
@@ -27,6 +30,7 @@ function planTitle(body) {
 }
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const isNamed = (value) => typeof value === "string" && value.trim() !== "";
 
 /**
  * A session log can be larger than one string can hold, so it is read a record at a time.
@@ -65,14 +69,11 @@ function* records(file, limit) {
   }
 }
 
-/**
- * Text of one content part, or undefined when it has an unsupported shape.
- * Text parts must carry a string; only a part of another named type, such as an image, may have none.
- */
+/** Text of one content part, or undefined when it has an unsupported shape. Only known media parts may have no text. */
 function partText(part) {
   if (!isObject(part)) return part;
-  const other = typeof part.type === "string" && !/(^|_)text$/.test(part.type);
-  return part.text ?? (other ? "" : undefined);
+  if (MEDIA_PARTS.has(part.type)) return "";
+  return TEXT_PARTS.has(part.type) ? part.text : undefined;
 }
 
 /** Assistant text, split wherever a part has an unsupported shape so that no plan is joined across the hole. */
@@ -84,6 +85,19 @@ function assistantText(content) {
     else runs.push([]);
   }
   return { texts: runs.map((run) => run.join("\n")), supported: runs.length === 1 };
+}
+
+/**
+ * Messages held by one payload, each with the role that applies to its own content. A nested message without a role
+ * takes the outer one, never the reverse. The outer message comes last, so its revision of a title wins.
+ */
+function messagesIn(payload) {
+  const outer = { role: payload.role, content: payload.content };
+  if (!isObject(payload.message)) return payload.type === "message" || outer.role !== undefined || outer.content !== undefined ? [outer] : [];
+  const { role = outer.role, content } = payload.message;
+  // Without content of its own, an outer message with the same role, or none, only wraps the nested one.
+  const wrapper = (outer.content ?? null) === null && (outer.role === undefined || outer.role === role);
+  return wrapper ? [{ role, content }] : [{ role, content }, outer];
 }
 
 /**
@@ -108,26 +122,36 @@ function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGT
       return gap("unsupported", "record-shape");
     }
     const payload = event.payload || {};
-    if (event.type === "session_meta" && payload.cwd !== undefined) {
-      // An unusable directory must not leave later plans matched by the previous one. The Windows rule also accepts POSIX paths.
+    if (event.type === "session_meta") {
+      // A missing or unusable directory must not leave later plans matched by the previous one. The Windows rule also accepts POSIX paths.
       const usable = typeof payload.cwd === "string" && path.win32.isAbsolute(payload.cwd);
       cwd = usable ? payload.cwd : "";
       if (!usable) gap("unsupported", "working-directory");
     }
     const bodies = [];
-    const item = payload.item || {};
-    if (item.type === "Plan") {
+    const { item } = payload;
+    const messages = messagesIn(payload);
+    // Codex names the type of every payload in these events. Without it, only a recognized shape can be evaluated.
+    const session = event.type === "response_item" || event.type === "event_msg";
+    const untyped = session && !isNamed(payload.type);
+    if (untyped && item === undefined && !messages.length) gap("unsupported", "record-shape");
+    if (isObject(item) && item.type === "Plan") {
       if (typeof item.text === "string") bodies.push(item.text);
       else gap("unsupported", "plan-text");
+    } else if (session && (payload.type === "item_completed" || (untyped && item !== undefined))) {
+      if (!isObject(item) || !isNamed(item.type)) gap("unsupported", "completed-item");
     }
-    const role = payload.role || (payload.message && payload.message.role);
-    if (role === "assistant") {
-      // Either place may hold the text. The outer one is read last, so its revision of a title wins.
-      const contents = [payload.message?.content, payload.content].filter((content) => content !== undefined && content !== null);
-      const read = (contents.length ? contents : [null]).map(assistantText);
-      if (read.some(({ supported }) => !supported)) gap("unsupported", "message-content");
-      for (const chunk of read.flatMap(({ texts }) => texts)) for (const match of chunk.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
+    // Other payload types, such as reasoning, may have content without a role.
+    const needsRole = session && (untyped || payload.type === "message" || isObject(payload.message));
+    const damage = new Set();
+    for (const { role, content } of messages) {
+      if (role === "assistant") {
+        const { texts, supported } = assistantText(content);
+        if (!supported) damage.add("message-content");
+        for (const text of texts) for (const match of text.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
+      } else if (needsRole && !MESSAGE_ROLES.has(role)) damage.add("message-role");
     }
+    for (const detail of damage) gap("unsupported", detail);
     for (const plan of bodies) {
       const body = `${plan.trim()}\n`;
       const title = planTitle(body);

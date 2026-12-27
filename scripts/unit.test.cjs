@@ -423,7 +423,8 @@ test("plans never joins or drops assistant text around a damaged part", (t) => {
   const text = (value) => ({ type: "output_text", text: value });
   const valid = "<proposed_plan># Same\n\nValid.</proposed_plan>";
   const own = "<proposed_plan># Own\n\nWhole.</proposed_plan>";
-  for (const hole of [{ type: "output_text" }, text(null), text(0), text(false), {}, { text: null }, { type: 7 }, null, 0, false]) {
+  for (const hole of [{ type: "output_text" }, text(null), text(0), text(false), {}, { text: null }, { type: 7 }, null, 0, false,
+    { type: "output_txt", text: null }, { type: "output_txt", text: "x" }, { type: "" }, { type: "", text: "x" }, { type: null, text: "x" }, { type: "image" }, { type: "refusal" }]) {
     assert.deepEqual(read([
       { content: [text(valid)] },
       { content: [text("<proposed_plan># Same\n"), hole, text(`Forged.</proposed_plan>\n${own}`)] },
@@ -451,8 +452,68 @@ test("plans clears the working directory when an update is unusable", (t) => {
   for (const cwd of [false, 0, null, "", " ", ".", "repo/one", [], {}, true]) {
     assert.deepEqual(read(metaEvent(cwd)), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "working-directory"]] }, JSON.stringify(cwd));
   }
+  assert.deepEqual(read(metaEvent(undefined)), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "working-directory"]] }, "missing");
   assert.deepEqual(read('{"type":"session_meta","payload":null}'), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "record-shape"]] });
   assert.deepEqual(read(metaEvent("C:\\repo")), { cwds: ["/repo/one", "C:\\repo", "/repo/two"], gaps: [] });
+});
+
+/** Titles and gaps for one damaged or unrelated record placed between two valid plans. */
+function readBetween(file, record) {
+  write(file, [metaEvent("/repo/one"), planEvent("# Same\n\nValid."), JSON.stringify(record), planEvent("# After")].join("\n"));
+  const gaps = [];
+  const bodies = plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.reason, gap.detail])).map((item) => item.body.trim());
+  assert.equal(bodies.at(-1), "# After", JSON.stringify(record));
+  return { bodies: bodies.slice(0, -1), gaps };
+}
+
+test("plans reads each message by its own role and reports one it cannot classify", (t) => {
+  const file = path.join(temp(t, "plans-role"), "session.jsonl");
+  const content = [{ type: "output_text", text: "<proposed_plan># Same\n\nReplaced.</proposed_plan>" }];
+  const response = (payload) => ({ type: "response_item", payload });
+  const kept = ["# Same\n\nValid."];
+  const replaced = ["# Same\n\nReplaced."];
+  const role = [[3, "unsupported", "message-role"]];
+  const check = (record, bodies, gaps) => assert.deepEqual(readBetween(file, record), { bodies, gaps }, JSON.stringify(record));
+
+  for (const bad of [undefined, null, "", "asistant", 7, false, ["assistant"], {}]) {
+    check(response({ type: "message", role: bad, content }), kept, role);
+    check(response({ role: bad, content }), kept, role);
+    check({ type: "event_msg", payload: { message: { role: bad, content } } }, kept, role);
+  }
+  for (const other of ["user", "system", "developer", "tool"]) {
+    check(response({ type: "message", role: other, content }), kept, []);
+    // The nested text belongs to someone else, so only the outer message counts.
+    check(response({ role: "assistant", content: "No plan.", message: { role: other, content } }), kept, []);
+    check(response({ role: "assistant", message: { role: other, content } }), kept, [[3, "unsupported", "message-content"]]);
+    check(response({ role: other, content, message: { role: "assistant", content: "No plan." } }), kept, []);
+    check(response({ role: other, content: "No plan.", message: { role: "assistant", content } }), replaced, []);
+  }
+  check(response({ role: "assistant", message: { role: null, content } }), kept, [...role, [3, "unsupported", "message-content"]]);
+  check(response({ content, message: { role: "assistant", content: "No plan." } }), kept, role);
+  check(response({ role: "assistant", content }), replaced, []);
+  check(response({ role: "assistant", message: { content } }), replaced, []);
+  check(response({ role: "assistant", message: { role: "assistant", content } }), replaced, []);
+  // Valid records that are not messages have no role to report.
+  check(response({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: "Thinking." }] }), kept, []);
+  check(response({ type: "agent_message", author: "a", recipient: "b", content: [{ type: "input_text", text: "Hi." }] }), kept, []);
+  check(response({ type: "function_call", name: "shell", arguments: "{}", call_id: "1" }), kept, []);
+  check({ type: "event_msg", payload: { type: "user_message", message: "Hi." } }, kept, []);
+  check({ type: "compacted", payload: { message: "Summary." } }, kept, []);
+});
+
+test("plans reports a completed item or session payload it cannot identify", (t) => {
+  const file = path.join(temp(t, "plans-item"), "session.jsonl");
+  const check = (payload, bodies, gaps) => assert.deepEqual(readBetween(file, { type: "event_msg", payload }), { bodies, gaps }, JSON.stringify(payload));
+  const kept = ["# Same\n\nValid."];
+  for (const item of [undefined, null, [], [{ type: "Plan", text: "# Lost" }], "Plan", 7, false, {}, { type: null }, { type: "" }, { text: "# Lost" }]) {
+    check({ type: "item_completed", item }, kept, [[3, "unsupported", "completed-item"]]);
+  }
+  for (const item of [null, [], {}]) check({ item }, kept, [[3, "unsupported", "completed-item"]]);
+  for (const payload of [{}, { type: null }, { type: 7, message: "Hi." }]) check(payload, kept, [[3, "unsupported", "record-shape"]]);
+  check({ type: "item_completed", item: { type: "Plan" } }, kept, [[3, "unsupported", "plan-text"]]);
+  check({ type: "item_completed", item: { type: "Plan", text: "# Same\n\nReplaced." } }, ["# Same\n\nReplaced."], []);
+  check({ type: "item_completed", item: { type: "AgentMessage", id: "1", content: [] } }, kept, []);
+  check({ type: "token_count", info: null }, kept, []);
 });
 
 test("plans reports a compressed session unless its plain copy was evaluated", (t) => {
