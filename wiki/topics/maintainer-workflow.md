@@ -35,3 +35,10 @@ declared topics must resolve.
 Tracked by [context-wiki issue 28](https://github.com/JFusco/context-wiki/issues/28).
 
 - 2026-12-21 — Stagger hourly discovery, use repository reads, retry only transient reads and check the result of a failed merge before waiting for a fresh evaluation. [Journal](../journal/2026-12-21-wiki-merge-recovery.md)
+
+## Office delivery
+
+Workers reuse the assigned issue and stay within their stage. The Office publishes
+and closes board work after review and checks. Interactive sessions follow the
+[agent guide](../../AGENTS.md) and need user authorization to merge. This split
+prevents duplicate issues and competing writers on an assigned branch.
