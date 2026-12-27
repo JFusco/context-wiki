@@ -65,12 +65,21 @@ function* records(file, limit) {
   }
 }
 
+/**
+ * Text of one content part, or undefined when it has an unsupported shape.
+ * Text parts must carry a string; only a part of another named type, such as an image, may have none.
+ */
+function partText(part) {
+  if (!isObject(part)) return part;
+  const other = typeof part.type === "string" && !/(^|_)text$/.test(part.type);
+  return part.text ?? (other ? "" : undefined);
+}
+
 /** Assistant text, split wherever a part has an unsupported shape so that no plan is joined across the hole. */
 function assistantText(content) {
-  const parts = Array.isArray(content) ? content : [content];
   const runs = [[]];
-  for (const part of parts) {
-    const text = Array.isArray(content) && isObject(part) ? part.text ?? "" : part;
+  for (const part of Array.isArray(content) ? content : [content]) {
+    const text = Array.isArray(content) ? partText(part) : part;
     if (typeof text === "string") runs.at(-1).push(text);
     else runs.push([]);
   }
@@ -93,11 +102,17 @@ function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGT
     if (!text.trim()) return;
     let event;
     try { event = JSON.parse(text); } catch { return gap("malformed", "invalid-json"); }
-    if (!isObject(event) || (SESSION_EVENTS.has(event.type) && !isObject(event.payload))) return gap("unsupported", "record-shape");
+    if (!isObject(event)) return gap("unsupported", "record-shape");
+    if (SESSION_EVENTS.has(event.type) && !isObject(event.payload)) {
+      if (event.type === "session_meta") cwd = "";
+      return gap("unsupported", "record-shape");
+    }
     const payload = event.payload || {};
-    if (event.type === "session_meta" && payload.cwd) {
-      cwd = payload.cwd;
-      if (typeof cwd !== "string") gap("unsupported", "working-directory");
+    if (event.type === "session_meta" && payload.cwd !== undefined) {
+      // An unusable directory must not leave later plans matched by the previous one. The Windows rule also accepts POSIX paths.
+      const usable = typeof payload.cwd === "string" && path.win32.isAbsolute(payload.cwd);
+      cwd = usable ? payload.cwd : "";
+      if (!usable) gap("unsupported", "working-directory");
     }
     const bodies = [];
     const item = payload.item || {};
@@ -107,9 +122,11 @@ function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGT
     }
     const role = payload.role || (payload.message && payload.message.role);
     if (role === "assistant") {
-      const { texts, supported } = assistantText(payload.content || (payload.message && payload.message.content) || "");
-      if (!supported) gap("unsupported", "message-content");
-      for (const chunk of texts) for (const match of chunk.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
+      // Either place may hold the text. The outer one is read last, so its revision of a title wins.
+      const contents = [payload.message?.content, payload.content].filter((content) => content !== undefined && content !== null);
+      const read = (contents.length ? contents : [null]).map(assistantText);
+      if (read.some(({ supported }) => !supported)) gap("unsupported", "message-content");
+      for (const chunk of read.flatMap(({ texts }) => texts)) for (const match of chunk.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
     }
     for (const plan of bodies) {
       const body = `${plan.trim()}\n`;
@@ -249,13 +266,18 @@ function discover(root, extraDirs = [], options = {}) {
   const cutoff = options.sinceDays ? Date.now() - options.sinceDays * 86400000 : 0;
   const recent = (file) => !cutoff || fs.statSync(file).mtimeMs >= cutoff;
   const coverage = coverageLog();
+  const evaluated = new Set(); // Files that were read, or whose read failure was reported.
   const read = (store, extensions, visit) => {
     const unreadable = (file, error) => {
       if (!error.code) throw error;
       coverage.add(store, file, { reason: "unreadable", detail: error.code });
     };
     for (const file of walk(store.dir, (name) => extensions.some((extension) => name.endsWith(extension)), unreadable)) {
-      try { if (recent(file)) visit(file); } catch (error) { unreadable(file, error); }
+      try {
+        if (!recent(file)) continue;
+        visit(file);
+      } catch (error) { unreadable(file, error); }
+      evaluated.add(file);
     }
   };
   const localStores = ["plans", "docs/plans", ".claude/plans", ".cursor/plans"].map((dir) => ({ label: `repository ${dir}`, dir: path.join(root, dir) }))
@@ -266,8 +288,8 @@ function discover(root, extraDirs = [], options = {}) {
     const store = { label: `codex ${name}`, dir: path.join(home, ".codex", name) };
     read(store, [".jsonl", ".jsonl.zst"], (file) => {
       if (file.endsWith(".zst")) {
-        // Codex briefly keeps both forms while it compresses a cold session; the plain one is read.
-        if (!fs.existsSync(file.slice(0, -".zst".length))) coverage.add(store, file, { reason: "unsupported", detail: "compressed-session" });
+        // Codex briefly keeps both forms while it compresses a cold session. The plain one sorts first, so it was already handled.
+        if (!evaluated.has(file.slice(0, -".zst".length))) coverage.add(store, file, { reason: "unsupported", detail: "compressed-session" });
         return;
       }
       for (const plan of proposedPlans(file, (gap) => coverage.add(store, file, gap))) all.push(candidate(plan.body, "codex", file, association(plan.body, plan.cwd, repo)));

@@ -381,11 +381,13 @@ test("plans skips a record too large to hold and resumes at the next one", (t) =
 test("plans keeps multi-byte characters split at every offset of a read boundary", (t) => {
   const root = temp(t, "plans-split");
   const READ = 1 << 20;
-  for (let shift = 0; shift < 5; shift++) {
-    const file = path.join(root, `${shift}.jsonl`);
-    const empty = Buffer.byteLength(planEvent("# Split \n\n"));
-    const text = `# Split ${"a".repeat(READ - empty - shift)}🧭é\n\nEnd.`;
+  const start = planEvent("# Split 🧭").indexOf("🧭");
+  // Bytes of "🧭é" before the boundary: 1 to 3 split the first character, 4 falls between them and 5 splits the second.
+  for (let before = 1; before <= 5; before++) {
+    const file = path.join(root, `${before}.jsonl`);
+    const text = `# Split ${"a".repeat(READ - start - before)}🧭é\n\nEnd.`;
     write(file, `${planEvent(text)}\n${planEvent("# Last 計画")}`);
+    assert.equal((fs.readFileSync(file)[READ] & 0xc0) === 0x80, before !== 4, "the boundary falls inside a character");
     const gaps = [];
     assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push(gap)).map((item) => item.body), [`${text}\n`, "# Last 計画\n"]);
     assert.deepEqual(gaps, []);
@@ -405,9 +407,80 @@ test("plans follows working directory changes and keeps the latest revision of a
   assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])), [
     { body: "# SHARED\n\nNew.\n", cwd: "/repo/two" },
     { body: "# Only one\n", cwd: "/repo/one" },
-    { body: "# Unplaced\n", cwd: { path: "/repo/three" } },
+    { body: "# Unplaced\n", cwd: "" },
   ]);
   assert.deepEqual(gaps, [[4, "invalid-json"], [7, "working-directory"]]);
+});
+
+test("plans never joins or drops assistant text around a damaged part", (t) => {
+  const root = temp(t, "plans-content");
+  const read = (payloads) => {
+    const file = path.join(root, "session.jsonl");
+    write(file, payloads.map((payload) => JSON.stringify({ type: "response_item", payload: { role: "assistant", ...payload } })).join("\n"));
+    const gaps = [];
+    return { bodies: plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])).map((item) => item.body), gaps };
+  };
+  const text = (value) => ({ type: "output_text", text: value });
+  const valid = "<proposed_plan># Same\n\nValid.</proposed_plan>";
+  const own = "<proposed_plan># Own\n\nWhole.</proposed_plan>";
+  for (const hole of [{ type: "output_text" }, text(null), text(0), text(false), {}, { text: null }, { type: 7 }, null, 0, false]) {
+    assert.deepEqual(read([
+      { content: [text(valid)] },
+      { content: [text("<proposed_plan># Same\n"), hole, text(`Forged.</proposed_plan>\n${own}`)] },
+    ]), { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [[2, "message-content"]] }, JSON.stringify(hole));
+  }
+  for (const content of [false, 0, null, undefined, {}, [text(null)]]) {
+    assert.deepEqual(read([{ content }, { content: valid }]), { bodies: ["# Same\n\nValid.\n"], gaps: [[1, "message-content"]] }, JSON.stringify(content));
+  }
+  assert.deepEqual(read([
+    { content: "" }, { content: [] }, { content: [text("")] },
+    { content: [{ type: "input_image", image_url: "data:" }, { type: "input_audio", text: null }] },
+    { message: { content: valid } }, { content: null, message: { content: own } },
+  ]), { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [] });
+  assert.deepEqual(read([{ content: false, message: { content: valid } }, { content: own, message: { content: 0 } }]),
+    { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [[1, "message-content"], [2, "message-content"]] });
+});
+
+test("plans clears the working directory when an update is unusable", (t) => {
+  const file = path.join(temp(t, "plans-cwd-invalid"), "session.jsonl");
+  const read = (update) => {
+    write(file, [metaEvent("/repo/one"), planEvent("# Before"), update, planEvent("# After"), metaEvent("/repo/two"), planEvent("# Later")].join("\n"));
+    const gaps = [];
+    return { cwds: plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])).map((item) => item.cwd), gaps };
+  };
+  for (const cwd of [false, 0, null, "", " ", ".", "repo/one", [], {}, true]) {
+    assert.deepEqual(read(metaEvent(cwd)), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "working-directory"]] }, JSON.stringify(cwd));
+  }
+  assert.deepEqual(read('{"type":"session_meta","payload":null}'), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "record-shape"]] });
+  assert.deepEqual(read(metaEvent("C:\\repo")), { cwds: ["/repo/one", "C:\\repo", "/repo/two"], gaps: [] });
+});
+
+test("plans reports a compressed session unless its plain copy was evaluated", (t) => {
+  const root = makeGit(t, "compressed-repo");
+  const home = temp(t, "compressed-home");
+  const previous = process.env.WIKI_HOME;
+  process.env.WIKI_HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.WIKI_HOME; else process.env.WIKI_HOME = previous; });
+  const plain = path.join(home, ".codex", "sessions", "rollout-2026-01-02T03-04-05-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl");
+  const details = (options) => plans.discover(root, [], options).coverage.gaps.map((gap) => gap.detail);
+  const old = new Date(Date.now() - 10 * 86400000);
+  write(`${plain}.zst`, "compressed");
+  write(plain, `${metaEvent(root)}\n${planEvent("# Plain")}`);
+  assert.deepEqual(details({ sinceDays: 2 }), [], "the plain copy was read");
+
+  fs.utimesSync(plain, old, old);
+  assert.deepEqual(details({ sinceDays: 2 }), ["compressed-session"], "the plain copy is outside the cutoff");
+  assert.deepEqual(details(), [], "no cutoff");
+  fs.utimesSync(`${plain}.zst`, old, old);
+  assert.deepEqual(details({ sinceDays: 2 }), [], "neither copy is selected");
+
+  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+    fs.chmodSync(plain, 0);
+    assert.deepEqual(details(), ["EACCES"], "the read failure is reported once");
+  }
+  fs.rmSync(plain);
+  fs.mkdirSync(plain);
+  assert.deepEqual(details(), ["compressed-session"], "a directory is not a plain copy");
 });
 
 test("plans discovery reports unreadable and compressed sources, groups repeats, and still reads the rest", (t) => {
