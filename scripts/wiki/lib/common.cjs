@@ -22,12 +22,19 @@ function remoteSlug(root) {
   const slug = match[1].replace(/\.git$/i, "");
   return slug.split("/").length === 2 ? slug.toLowerCase() : "";
 }
-function walk(dir, predicate = () => true) {
-  if (!fs.existsSync(dir)) return [];
+/** With `onUnreadable`, a directory that exists but cannot be listed is reported instead of thrown or taken as absent. */
+function walk(dir, predicate = () => true, onUnreadable) {
+  if (!onUnreadable && !fs.existsSync(dir)) return [];
   const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (error) {
+    if (!onUnreadable) throw error;
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") onUnreadable(dir, error);
+    return out;
+  }
+  for (const entry of entries) {
     const absolute = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(absolute, predicate));
+    if (entry.isDirectory()) out.push(...walk(absolute, predicate, onUnreadable));
     else if (entry.isFile() && predicate(absolute)) out.push(absolute);
   }
   return out.sort();

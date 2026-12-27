@@ -424,8 +424,13 @@ test("plan discovery handles Claude, Cursor, active and archived Codex, malforme
   write(path.join(root, "supplemental/override.md"), "# Override plan\n\nExplicit plans directory.\n");
   const manifestFile = path.join(root, ".git/wiki-plan-candidates.json");
   const result = node(path.join(root, "scripts/wiki/discover-plans.cjs"), ["--repo", root, "--plans-dir", "supplemental", "--json", manifestFile], { cwd: home, env: { WIKI_HOME: home } });
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 1, result.stderr);
   const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  assert.equal(manifest.coverage.complete, false);
+  assert.deepEqual(manifest.coverage.gaps.map(({ store, reason, detail, lines }) => [store, reason, detail, lines]), [
+    ["codex sessions", "malformed", "invalid-json", [2]],
+    ["codex archived_sessions", "unsupported", "working-directory", [1]],
+  ]);
   assert.equal(manifest.repository.slug, "example/alpha.web");
   assert.ok(manifest.candidates.some((item) => item.sources.some((source) => source.source.includes("archived_sessions"))));
   assert.ok(manifest.candidates.some((item) => item.source_tool === "repository-history"));
@@ -436,6 +441,48 @@ test("plan discovery handles Claude, Cursor, active and archived Codex, malforme
   assert.ok(manifest.candidates.some((item) => item.body.includes("Explicit plans directory")));
   assert.equal(fs.statSync(manifestFile).mode & 0o777, 0o600);
   assert.equal(node(path.join(root, "scripts/wiki/discover-plans.cjs"), ["--repo", root, "--since-days", "-1"], { cwd: root, env: { WIKI_HOME: home } }).status, 2);
+});
+
+test("plan discovery keeps the plans around an unreadable record and reports a partial result without leaking it", () => {
+  const root = makeGit("partial-discovery");
+  assert.equal(init(root).status, 0);
+  const home = temp("partial-home");
+  const id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+  const session = path.join(home, `.codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-${id}.jsonl`);
+  const meta = JSON.stringify({ type: "session_meta", payload: { cwd: fs.realpathSync(root) } });
+  const plan = (title) => JSON.stringify({ type: "event_msg", payload: { item: { type: "Plan", text: `# ${title}\n\nBody.` } } });
+  const discover = (args = []) => node(path.join(root, "scripts/wiki/discover-plans.cjs"), ["--repo", root, ...args], { cwd: root, env: { WIKI_HOME: home } });
+
+  write(session, [meta, plan("First plan"), "", '{"type":"turn_context","payload":{}}', plan("Second plan")].join("\n"));
+  const complete = discover();
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.deepEqual(JSON.parse(complete.stdout).coverage, { complete: true, gaps: [] });
+
+  write(session, [meta, plan("First plan"), '{"secret-token": captured', plan("Second plan")].join("\n"));
+  write(path.join(home, ".codex/sessions/private-client.jsonl"), "also-captured\n");
+  const partial = discover();
+  assert.equal(partial.status, 1);
+  const printed = JSON.parse(partial.stdout);
+  assert.deepEqual(printed.candidates.map((item) => item.title).sort(), ["First plan", "Second plan"]);
+  assert.ok(printed.candidates.every((item) => item.association === "matched"));
+  assert.equal(printed.coverage.complete, false);
+  assert.match(partial.stderr, new RegExp(`codex sessions: 2026/01/02/rollout-2026-01-02T03-04-05-${id}\\.jsonl line 3: malformed \\(invalid-json\\)`));
+  assert.match(partial.stderr, /codex sessions: sha256:[a-f0-9]{12} line 1: malformed/);
+  for (const report of [partial.stderr, JSON.stringify(printed.coverage)]) {
+    for (const leaked of ["secret-token", "captured", "private-client", home]) assert.ok(!report.includes(leaked), leaked);
+  }
+
+  const manifestFile = path.join(root, ".git/partial.json");
+  const saved = discover(["--json", manifestFile]);
+  assert.equal(saved.status, 1);
+  assert.match(saved.stdout, /^PARTIAL wrote 2 candidates/);
+  assert.doesNotMatch(saved.stdout, /PASS/);
+  assert.equal(JSON.parse(fs.readFileSync(manifestFile, "utf8")).coverage.complete, false);
+  assert.equal(discover(["--json", root]).status, 2, "a failure is not reported as a partial result");
+
+  const hook = node(path.join(root, "scripts/wiki/pre-commit.cjs"), [], { cwd: root, env: { WIKI_HOME: home } });
+  assert.equal(hook.status, 0);
+  assert.match(hook.stderr, /plan discovery is incomplete/);
 });
 
 test("proposedPlans keeps the last Codex plan revision per title", () => {

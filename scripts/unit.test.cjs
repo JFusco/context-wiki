@@ -327,6 +327,351 @@ test("plans reads a session log a line at a time, across chunk boundaries and li
   assert.ok(found.every((item) => item.cwd === "/repo/demo"));
 });
 
+const planEvent = (text) => JSON.stringify({ type: "event_msg", payload: { item: { type: "Plan", text } } });
+const metaEvent = (cwd) => JSON.stringify({ type: "session_meta", payload: { cwd } });
+
+test("plans reports each record it cannot evaluate and keeps reading", (t) => {
+  const file = path.join(temp(t, "plans-gaps"), "session.jsonl");
+  const assistant = (content) => JSON.stringify({ type: "response_item", payload: { role: "assistant", content } });
+  const tagged = (title) => `<proposed_plan># ${title}\n\nBody.</proposed_plan>`;
+  write(file, Buffer.concat([
+    metaEvent("/repo/one"), // 1
+    planEvent("# First\n\nBody."),
+    "malformed{json",
+    "", "  \t\r", // blank lines are not gaps
+    "null", // 6
+    "[1]",
+    JSON.stringify({ type: "response_item", payload: "text" }),
+    JSON.stringify({ type: "compacted", payload: null }), // 9: unrelated events are not gaps
+    JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: "hello" } }),
+    assistant([{ type: "output_text", text: tagged("Second") }, null, { type: "image" }]), // 11
+    assistant([{ text: "<proposed_plan># Torn\n" }, { text: { nested: true } }, { text: "rest</proposed_plan>" }]),
+    JSON.stringify({ type: "event_msg", payload: { item: { type: "Plan", text: ["# Listed"] } } }), // 13
+    Buffer.from([0x22, 0xff, 0x22]),
+    planEvent("# Third\n\nBody."), // 15
+    '{"type":"event_msg","payload":{"item":{"type":"Plan","text":"# Cut',
+  ].flatMap((line) => [Buffer.from(line), Buffer.from("\n")])));
+
+  const gaps = [];
+  const found = plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.reason, gap.detail]));
+  assert.deepEqual(found.map((item) => item.body.split("\n")[0]), ["# First", "# Second", "# Third"]);
+  assert.deepEqual(gaps, [
+    [3, "malformed", "invalid-json"],
+    [6, "unsupported", "record-shape"],
+    [7, "unsupported", "record-shape"],
+    [8, "unsupported", "record-shape"],
+    [11, "unsupported", "message-content"],
+    [12, "unsupported", "message-content"],
+    [13, "unsupported", "plan-text"],
+    [14, "malformed", "invalid-utf8"],
+    [16, "malformed", "invalid-json"],
+  ]);
+});
+
+test("plans skips a record too large to hold and resumes at the next one", (t) => {
+  const file = path.join(temp(t, "plans-oversized"), "session.jsonl");
+  write(file, [metaEvent("/repo/one"), planEvent("# Before"), "x".repeat(3 << 20), planEvent("# After")].join("\n"));
+
+  const gaps = [];
+  const found = plans.proposedPlans(file, (gap) => gaps.push(gap), 1 << 20);
+  assert.deepEqual(found.map((item) => item.body), ["# Before\n", "# After\n"]);
+  assert.deepEqual(gaps, [{ reason: "unsupported", detail: "record-too-large", line: 3 }]);
+});
+
+test("plans keeps multi-byte characters split at every offset of a read boundary", (t) => {
+  const root = temp(t, "plans-split");
+  const READ = 1 << 20;
+  const start = planEvent("# Split 🧭").indexOf("🧭");
+  // Bytes of "🧭é" before the boundary: 1 to 3 split the first character, 4 falls between them and 5 splits the second.
+  for (let before = 1; before <= 5; before++) {
+    const file = path.join(root, `${before}.jsonl`);
+    const text = `# Split ${"a".repeat(READ - start - before)}🧭é\n\nEnd.`;
+    write(file, `${planEvent(text)}\n${planEvent("# Last 計画")}`);
+    assert.equal((fs.readFileSync(file)[READ] & 0xc0) === 0x80, before !== 4, "the boundary falls inside a character");
+    const gaps = [];
+    assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push(gap)).map((item) => item.body), [`${text}\n`, "# Last 計画\n"]);
+    assert.deepEqual(gaps, []);
+  }
+});
+
+test("plans follows working directory changes and keeps the latest revision of a repeated title", (t) => {
+  const file = path.join(temp(t, "plans-cwd"), "session.jsonl");
+  write(file, [
+    metaEvent("/repo/one"), planEvent("# Shared\n\nOld."), planEvent("# Only one"),
+    "malformed{json",
+    metaEvent("/repo/two"), planEvent("# SHARED\n\nNew."),
+    metaEvent({ path: "/repo/three" }), planEvent("# Unplaced"),
+  ].join("\n"));
+
+  const gaps = [];
+  assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])), [
+    { body: "# SHARED\n\nNew.\n", cwd: "/repo/two" },
+    { body: "# Only one\n", cwd: "/repo/one" },
+    { body: "# Unplaced\n", cwd: "" },
+  ]);
+  assert.deepEqual(gaps, [[4, "invalid-json"], [7, "working-directory"]]);
+});
+
+test("plans never joins or drops assistant text around a damaged part", (t) => {
+  const root = temp(t, "plans-content");
+  const read = (payloads) => {
+    const file = path.join(root, "session.jsonl");
+    write(file, payloads.map((payload) => JSON.stringify({ type: "response_item", payload: { role: "assistant", ...payload } })).join("\n"));
+    const gaps = [];
+    return { bodies: plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])).map((item) => item.body), gaps };
+  };
+  const text = (value) => ({ type: "output_text", text: value });
+  const valid = "<proposed_plan># Same\n\nValid.</proposed_plan>";
+  const own = "<proposed_plan># Own\n\nWhole.</proposed_plan>";
+  for (const hole of [{ type: "output_text" }, text(null), text(0), text(false), {}, { text: null }, { type: 7 }, null, 0, false,
+    { type: "output_txt", text: null }, { type: "output_txt", text: "x" }, { type: "" }, { type: "", text: "x" }, { type: null, text: "x" }, { type: "image" }, { type: "refusal" }]) {
+    assert.deepEqual(read([
+      { content: [text(valid)] },
+      { content: [text("<proposed_plan># Same\n"), hole, text(`Forged.</proposed_plan>\n${own}`)] },
+    ]), { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [[2, "message-content"]] }, JSON.stringify(hole));
+  }
+  for (const content of [false, 0, null, undefined, {}, [text(null)]]) {
+    assert.deepEqual(read([{ content }, { content: valid }]), { bodies: ["# Same\n\nValid.\n"], gaps: [[1, "message-content"]] }, JSON.stringify(content));
+  }
+  assert.deepEqual(read([
+    { content: "" }, { content: [] }, { content: [text("")] },
+    { content: [{ type: "input_image", image_url: "data:" }, { type: "input_audio", text: null }] },
+    { message: { content: valid } }, { content: null, message: { content: own } },
+  ]), { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [] });
+  assert.deepEqual(read([{ content: false, message: { content: valid } }, { content: own, message: { content: 0 } }]),
+    { bodies: ["# Same\n\nValid.\n", "# Own\n\nWhole.\n"], gaps: [[1, "message-content"], [2, "message-content"]] });
+});
+
+test("plans clears the working directory when an update is unusable", (t) => {
+  const file = path.join(temp(t, "plans-cwd-invalid"), "session.jsonl");
+  const read = (update) => {
+    write(file, [metaEvent("/repo/one"), planEvent("# Before"), update, planEvent("# After"), metaEvent("/repo/two"), planEvent("# Later")].join("\n"));
+    const gaps = [];
+    return { cwds: plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])).map((item) => item.cwd), gaps };
+  };
+  for (const cwd of [false, 0, null, "", " ", ".", "repo/one", [], {}, true]) {
+    assert.deepEqual(read(metaEvent(cwd)), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "working-directory"]] }, JSON.stringify(cwd));
+  }
+  assert.deepEqual(read(metaEvent(undefined)), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "working-directory"]] }, "missing");
+  assert.deepEqual(read('{"type":"session_meta","payload":null}'), { cwds: ["/repo/one", "", "/repo/two"], gaps: [[3, "record-shape"]] });
+  assert.deepEqual(read(metaEvent("C:\\repo")), { cwds: ["/repo/one", "C:\\repo", "/repo/two"], gaps: [] });
+});
+
+/** Titles and gaps for one damaged or unrelated record placed between two valid plans. */
+function readBetween(file, record) {
+  write(file, [metaEvent("/repo/one"), planEvent("# Same\n\nValid."), JSON.stringify(record), planEvent("# After")].join("\n"));
+  const gaps = [];
+  const bodies = plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.reason, gap.detail])).map((item) => item.body.trim());
+  assert.equal(bodies.at(-1), "# After", JSON.stringify(record));
+  return { bodies: bodies.slice(0, -1), gaps };
+}
+
+test("plans reads each message by its own role and reports one it cannot classify", (t) => {
+  const file = path.join(temp(t, "plans-role"), "session.jsonl");
+  const content = [{ type: "output_text", text: "<proposed_plan># Same\n\nReplaced.</proposed_plan>" }];
+  const response = (payload) => ({ type: "response_item", payload });
+  const kept = ["# Same\n\nValid."];
+  const replaced = ["# Same\n\nReplaced."];
+  const role = [[3, "unsupported", "message-role"]];
+  const shape = [[3, "unsupported", "record-shape"]];
+  const check = (record, bodies, gaps) => assert.deepEqual(readBetween(file, record), { bodies, gaps }, JSON.stringify(record));
+
+  for (const bad of [undefined, null, "", "asistant", 7, false, ["assistant"], {}]) {
+    check(response({ type: "message", role: bad, content }), kept, role);
+    check(response({ role: bad, content }), kept, role);
+    check({ type: "event_msg", payload: { message: { role: bad, content } } }, kept, role);
+  }
+  for (const other of ["user", "system", "developer", "tool"]) {
+    check(response({ type: "message", role: other, content }), kept, []);
+    // The nested text belongs to someone else, so only the outer message counts.
+    check(response({ role: "assistant", content: "No plan.", message: { role: other, content } }), kept, []);
+    check(response({ role: "assistant", message: { role: other, content } }), kept, [[3, "unsupported", "message-content"]]);
+    // An assistant reply inside someone else's message is a conflict, so it is reported and not read.
+    for (const type of [undefined, "message"]) {
+      check(response({ type, role: other, content: "No plan.", message: { role: "assistant", content } }), kept, shape);
+      check(response({ type, role: other, message: { role: "assistant", content } }), kept, shape);
+      check(response({ type, role: other, content, message: { role: "assistant", content: "No plan." } }), kept, shape);
+    }
+  }
+  check(response({ role: "assistant", message: { role: null, content } }), kept, [...role, [3, "unsupported", "message-content"]]);
+  check(response({ content, message: { role: "assistant", content: "No plan." } }), kept, role);
+  check(response({ role: "assistant", content }), replaced, []);
+  check(response({ role: "assistant", message: { content } }), replaced, []);
+  check(response({ role: "assistant", message: { role: "assistant", content } }), replaced, []);
+  check({ type: "event_msg", payload: { message: { role: "assistant", content } } }, replaced, []);
+  check({ type: "event_msg", payload: { role: "assistant", content } }, replaced, []);
+  // A typed message is read by its own role and content only, whatever else is nested in it.
+  for (const nested of [{ role: "assistant", content }, { role: "user", content }, { role: null, content }, { content }]) {
+    check(response({ type: "message", role: "user", content: "No plan.", message: nested }), kept, shape);
+    check(response({ type: "message", role: "assistant", content: "No plan.", message: nested }), kept, shape);
+    check(response({ type: "message", role: "assistant", content, message: { ...nested, content: "No plan." } }), replaced, shape);
+  }
+  // Valid records that are not messages have no role to report.
+  check(response({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: "Thinking." }] }), kept, []);
+  check(response({ type: "agent_message", author: "a", recipient: "b", content: [{ type: "input_text", text: "Hi." }] }), kept, []);
+  check(response({ type: "function_call", name: "shell", arguments: "{}", call_id: "1" }), kept, []);
+  check({ type: "event_msg", payload: { type: "user_message", message: "Hi." } }, kept, []);
+  check({ type: "compacted", payload: { message: "Summary." } }, kept, []);
+});
+
+test("plans reports a completed item or session payload it cannot identify", (t) => {
+  const file = path.join(temp(t, "plans-item"), "session.jsonl");
+  const check = (payload, bodies, gaps) => assert.deepEqual(readBetween(file, { type: "event_msg", payload }), { bodies, gaps }, JSON.stringify(payload));
+  const kept = ["# Same\n\nValid."];
+  for (const item of [undefined, null, [], [{ type: "Plan", text: "# Lost" }], "Plan", 7, false, {}, { type: null }, { type: "" }, { text: "# Lost" }]) {
+    check({ type: "item_completed", item }, kept, [[3, "unsupported", "completed-item"]]);
+  }
+  for (const item of [null, [], {}]) check({ item }, kept, [[3, "unsupported", "completed-item"]]);
+  for (const payload of [{}, { type: null }, { type: 7, message: "Hi." }]) check(payload, kept, [[3, "unsupported", "record-shape"]]);
+  check({ type: "item_completed", item: { type: "Plan" } }, kept, [[3, "unsupported", "plan-text"]]);
+  check({ type: "item_completed", item: { type: "Plan", text: "# Same\n\nReplaced." } }, ["# Same\n\nReplaced."], []);
+  check({ type: "item_completed", item: { type: "AgentMessage", id: "1", content: [] } }, kept, []);
+  check({ type: "token_count", info: null }, kept, []);
+});
+
+test("plans reports a record whose type is missing or does not fit its payload", (t) => {
+  const file = path.join(temp(t, "plans-envelope"), "session.jsonl");
+  const shape = [[3, "unsupported", "record-shape"]];
+  const kept = ["# Same\n\nValid."];
+  const check = (record, gaps) => assert.deepEqual(readBetween(file, record), { bodies: kept, gaps }, JSON.stringify(record));
+  const content = [{ type: "output_text", text: "<proposed_plan># Same\n\nReplaced.</proposed_plan>" }];
+  const item = { type: "Plan", text: "# Same\n\nReplaced." };
+  const payloads = [{ type: "message", role: "assistant", content }, { type: "message", content }, { type: "item_completed", item }, { type: "item_completed", item: null }];
+
+  check({}, shape);
+  for (const type of [undefined, null, "", " ", 7, false, ["event_msg"], {}]) {
+    for (const payload of [undefined, null, {}, ...payloads]) check({ type, payload }, shape);
+  }
+  // A plan payload in an envelope that does not carry it, or without one.
+  for (const payload of payloads) {
+    check({ type: "event_message", payload }, shape);
+    check(payload, shape);
+  }
+  for (const payload of payloads.slice(0, 2)) check({ type: "event_msg", payload }, shape);
+  check({ type: "event_msg", payload: { type: "message", role: "user", content: "Hi." } }, shape);
+  check({ type: "event_msg", payload: { type: "message", message: { role: "assistant", content } } }, shape);
+  check({ type: "response_item", payload: { type: "item_completed", item } }, shape);
+  check({ type: "response_item", payload: { item } }, shape);
+  // Named records of any other type are unrelated.
+  for (const type of ["turn_context", "world_state", "token_usage_record", "future_record"]) check({ type, payload: { cwd: "/repo/one" } }, []);
+  check({ type: "inter_agent_communication", payload: { author: "a", recipient: "b", content: "Hi." } }, []);
+  check({ type: "realtime_item", payload: { type: "transcript_segment", role: "assistant", text: "Hi." } }, []);
+});
+
+test("plans clears the working directory when the record that may have changed it has no type", (t) => {
+  const file = path.join(temp(t, "plans-envelope-cwd"), "session.jsonl");
+  const cwds = (record) => {
+    write(file, [metaEvent("/repo/one"), JSON.stringify(record), planEvent("# After")].join("\n"));
+    return plans.proposedPlans(file).map((item) => item.cwd);
+  };
+  assert.deepEqual(cwds({ payload: { cwd: "/repo/two" } }), [""]);
+  assert.deepEqual(cwds({ type: 7, payload: { cwd: null } }), [""]);
+  assert.deepEqual(cwds({ payload: { type: "message" } }), ["/repo/one"]);
+});
+
+test("plans never reads a plan from a record of another kind", (t) => {
+  const file = path.join(temp(t, "plans-misplaced"), "session.jsonl");
+  const shape = [[3, "unsupported", "record-shape"]];
+  const kept = ["# Same\n\nValid."];
+  const replaced = ["# Same\n\nReplaced."];
+  const check = (type, payload, bodies, gaps) => assert.deepEqual(readBetween(file, { type, payload }), { bodies, gaps }, JSON.stringify(payload));
+  const tagged = (text) => [{ type: "output_text", text: `<proposed_plan># Same\n\n${text}</proposed_plan>` }];
+  const item = { type: "Plan", text: "# Same\n\nForged." };
+
+  // An extra item is not a completed plan.
+  check("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Hi." }], item }, kept, shape);
+  check("response_item", { role: "user", content: "Hi.", item }, kept, shape);
+  check("response_item", { type: "reasoning", summary: [], item }, kept, shape);
+  check("event_msg", { type: "agent_message", message: "Hi.", item }, kept, shape);
+  check("event_msg", { type: "item_complete", item }, kept, shape);
+  check("event_msg", { role: "user", content: "Hi.", item }, kept, shape);
+  check("event_msg", { type: 7, item }, kept, shape);
+  check("turn_context", { cwd: "/repo/one", item }, kept, shape);
+  // Nor is an extra message an assistant reply, while the record's own plan still counts.
+  check("response_item", { type: "reasoning", role: "assistant", content: tagged("Forged.") }, kept, shape);
+  check("turn_context", { role: "assistant", content: tagged("Forged.") }, kept, shape);
+  check("event_msg", { type: "item_completed", item: { ...item, text: "# Same\n\nReplaced." }, role: "assistant", content: tagged("Forged.") }, replaced, shape);
+  check("response_item", { type: "message", role: "assistant", content: tagged("Replaced."), item }, replaced, shape);
+  // Supported records, with and without a payload type.
+  check("event_msg", { type: "item_completed", item: { ...item, text: "# Same\n\nReplaced." } }, replaced, []);
+  check("event_msg", { item: { ...item, text: "# Same\n\nReplaced." } }, replaced, []);
+  check("response_item", { type: "message", role: "assistant", content: tagged("Replaced.") }, replaced, []);
+  // Valid records that use the same fields for something else.
+  check("event_msg", { type: "item_started", item: { type: "Plan", id: "1", text: "" } }, kept, []);
+  check("event_msg", { type: "raw_response_item", item: { type: "message", role: "assistant", content: [] } }, kept, []);
+  check("response_item", { type: "message", role: "user", content: "Hi.", item: { type: "Other" } }, kept, []);
+});
+
+test("plans reports a compressed session unless its plain copy was evaluated", (t) => {
+  const root = makeGit(t, "compressed-repo");
+  const home = temp(t, "compressed-home");
+  const previous = process.env.WIKI_HOME;
+  process.env.WIKI_HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.WIKI_HOME; else process.env.WIKI_HOME = previous; });
+  const plain = path.join(home, ".codex", "sessions", "rollout-2026-01-02T03-04-05-0199a213-81c0-7800-8aa1-bbab2a035a53.jsonl");
+  const details = (options) => plans.discover(root, [], options).coverage.gaps.map((gap) => gap.detail);
+  const old = new Date(Date.now() - 10 * 86400000);
+  write(`${plain}.zst`, "compressed");
+  write(plain, `${metaEvent(root)}\n${planEvent("# Plain")}`);
+  assert.deepEqual(details({ sinceDays: 2 }), [], "the plain copy was read");
+
+  fs.utimesSync(plain, old, old);
+  assert.deepEqual(details({ sinceDays: 2 }), ["compressed-session"], "the plain copy is outside the cutoff");
+  assert.deepEqual(details(), [], "no cutoff");
+  fs.utimesSync(`${plain}.zst`, old, old);
+  assert.deepEqual(details({ sinceDays: 2 }), [], "neither copy is selected");
+
+  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+    fs.chmodSync(plain, 0);
+    assert.deepEqual(details(), ["EACCES"], "the read failure is reported once");
+  }
+  fs.rmSync(plain);
+  fs.mkdirSync(plain);
+  assert.deepEqual(details(), ["compressed-session"], "a directory is not a plain copy");
+});
+
+test("plans discovery reports unreadable and compressed sources, groups repeats, and still reads the rest", (t) => {
+  const root = makeGit(t, "coverage-repo");
+  const home = temp(t, "coverage-home");
+  const previous = process.env.WIKI_HOME;
+  process.env.WIKI_HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.WIKI_HOME; else process.env.WIKI_HOME = previous; });
+  const id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+  const rollout = `rollout-2026-01-02T03-04-05-${id}.jsonl`;
+  const sessions = path.join(home, ".codex", "sessions");
+  const archived = path.join(home, ".codex", "archived_sessions");
+  write(path.join(sessions, "2026", "01", "02", rollout), `${"bad{\n".repeat(25)}${metaEvent(root)}\n${planEvent("# Kept")}`);
+  write(path.join(archived, `${rollout}.zst`), "compressed");
+  write(path.join(sessions, "both.jsonl"), metaEvent(root));
+  write(path.join(sessions, "both.jsonl.zst"), "compressed");
+
+  const manifest = plans.discover(root);
+  assert.deepEqual(manifest.candidates.map((item) => [item.title, item.association]), [["Kept", "matched"]]);
+  assert.deepEqual(manifest.coverage, { complete: false, gaps: [
+    { store: "codex sessions", source: `2026/01/02/${rollout}`, reason: "malformed", detail: "invalid-json", count: 25, lines: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+    { store: "codex archived_sessions", source: `${rollout}.zst`, reason: "unsupported", detail: "compressed-session", count: 1, lines: [] },
+  ] });
+
+  if (process.getuid?.() === 0 || process.platform === "win32") return; // File modes do not restrict these.
+  const locked = [path.join(sessions, "locked.jsonl"), path.join(home, ".claude", "plans", "locked.md"), path.join(home, ".cursor", "plans")];
+  write(locked[0], planEvent("# Hidden"));
+  write(locked[1], "# Hidden\n");
+  fs.mkdirSync(locked[2], { recursive: true });
+  let blocked;
+  try {
+    for (const target of locked) fs.chmodSync(target, 0);
+    blocked = plans.discover(root);
+  } finally {
+    for (const target of locked) fs.chmodSync(target, 0o700);
+  }
+  assert.deepEqual(blocked.candidates.map((item) => item.title), ["Kept"]);
+  assert.deepEqual(blocked.coverage.gaps.filter((gap) => gap.reason === "unreadable").map(({ store, source, detail }) => [store, source.slice(0, 7), detail]), [
+    ["claude plans", "sha256:", "EACCES"],
+    ["cursor plans", ".", "EACCES"],
+    ["codex sessions", "sha256:", "EACCES"],
+  ]);
+});
+
 test("plans classifies repository associations by strongest available evidence", () => {
   const repo = { root: "/work/context-wiki", slug: "example/context-wiki", tracked: ["src/runtime.js", "README.md"] };
 

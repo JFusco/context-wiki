@@ -11,6 +11,7 @@ function main() {
     const manifest = discover(root, [], { sinceDays: 2 });
     const pending = manifest.candidates.filter((item) => item.association !== "unmatched");
     if (pending.length) console.warn(`wiki warning: ${pending.length} historical plan candidates still need an evidence audit`);
+    if (!manifest.coverage.complete) console.warn("wiki warning: plan discovery is incomplete; run node scripts/wiki/discover-plans.cjs for the skipped records");
   } catch (error) { console.warn(`wiki warning: plan discovery failed open: ${error.message}`); }
   return 0;
 }

@@ -164,6 +164,16 @@ Routes use deterministic weighted shortest paths: relationship costs, a hub pena
 3. Update the affected topic page with the durable decision.
 4. Validate Markdown and relationships.
 
+Plan discovery reports whether it could evaluate every record it selected:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Complete. Every selected record was evaluated. |
+| 1 | Partial. Recovered plans are kept, but at least one record or file was skipped or only partly evaluated. |
+| 2 | Failed. |
+
+The JSON result carries the same answer as `coverage.complete`, with one `coverage.gaps` entry per source and cause: `store`, `source`, `reason` (`malformed`, `unreadable` or `unsupported`), `detail`, `count` and the first ten `lines`. Blank lines and unrelated events are not gaps. A plan inside a record whose type is missing or does not carry plans, or inside a message nested where its role or type does not allow one, is reported as `record-shape` and not recovered. Gaps never include record contents or full paths. A dated Codex session is named by its path inside the store; any other source is shown as `sha256:` plus the first 12 digits of the SHA-256 of that path, so you can match it locally. Codex sessions compressed to `.jsonl.zst` are reported as unsupported unless the same run evaluated the plain copy beside them.
+
 The reliable direct commands are:
 
 ```sh

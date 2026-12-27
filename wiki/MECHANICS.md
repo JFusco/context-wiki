@@ -22,7 +22,7 @@ Ordinary relative Markdown links between wiki pages are graph relationships too.
 ## Recovery and checks
 
 - `node scripts/wiki/navigate.cjs --intent why|wiring|impact --query "<terms>"` returns the deterministic, byte-counted Markdown itinerary. Use exact `--from`/`--to` IDs after an ambiguous result; never bulk-load the wiki.
-- `node scripts/wiki/discover-plans.cjs` scans repository history plus Claude, Cursor, active Codex, and archived Codex plan stores.
+- `node scripts/wiki/discover-plans.cjs` scans repository history plus Claude, Cursor, active Codex, and archived Codex plan stores. It exits 0 when every selected record was evaluated, 1 for a partial result and 2 on failure. A partial result keeps the plans it recovered and lists each gap under `coverage.gaps`; never treat it as proof that no plan is missing.
 - `node scripts/wiki/check.cjs` builds the relationship model in memory and rejects dangling relationships, non-wiki nodes, or executed archives without evidence and a topic.
 - The installer-owned pre-commit block is fail-open: it warns about executed plans that still need an evidence audit without blocking uncertain execution classification or lifecycle failures. It preserves a preceding command's nonzero status so advisory wiki work cannot mask a blocking lint or test gate.
 

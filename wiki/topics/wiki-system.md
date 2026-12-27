@@ -19,6 +19,12 @@ Every implemented or partial plan archive must include implementation evidence a
 
 Discovery and draft auditing do not invent topic names. The reviewing agent chooses durable topics, creates missing pages before applying an audit, and records substantive reconciliation in a journal entry. Direct archiving and `wiki check` enforce the same requirement so topicless executed-plan nodes cannot silently return.
 
+## Discovery coverage
+
+Plan discovery separates "no plan found" from "could not look". Any malformed, unreadable or unsupported record makes the result partial: recovered plans are kept, the manifest sets `coverage.complete` to false and the command exits 1. Status 2 stays reserved for failure. A record's declared type decides whether it can hold a plan, so a plan found anywhere else is reported and never replaces an earlier revision. The pre-commit hook only warns, because it is advisory.
+
+Gap reports are safe to paste into an issue. They carry a store label, a line number and a fixed reason, and never parser messages, because those quote the input. Names that are not dated Codex paths are hashed since plan filenames often repeat a title. See [context-wiki issue 48](https://github.com/JFusco/context-wiki/issues/48).
+
 ## Boundaries
 
 - Graph nodes remain Markdown files under `wiki/`.
