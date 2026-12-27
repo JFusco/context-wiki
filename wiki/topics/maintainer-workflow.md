@@ -42,3 +42,10 @@ Workers reuse the assigned issue and stay within their stage. The Office publish
 and closes board work after review and checks. Interactive sessions follow the
 [agent guide](../../AGENTS.md) and need user authorization to merge. This split
 prevents duplicate issues and competing writers on an assigned branch.
+
+### Dependency maintenance
+
+[Renovate](../../renovate.json) extends the shared standard consumer preset
+with Monday lockfile maintenance. Pin Courier proposes updates. The Office
+reviews and merges eligible update PRs, including retained Dependabot work.
+The Dependency Dashboard is an inventory and stays in Block.

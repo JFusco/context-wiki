@@ -62,7 +62,10 @@ staging. Do not install Graphify agent tool hooks.
 For an Office assignment, reuse the supplied issue and follow the assigned
 stage in its worktree. Commit only on the assigned branch when instructed.
 The Office owns pushes, pull requests, board updates, merges and closeout.
-Leave dependency and wiki automation to their designated workflows.
+Only The Office merges Pin Courier and retained Dependabot PRs after review
+and successful checks. Keep the Dependency Dashboard in Block as an inventory.
+Never start delivery from the dashboard or merge dependency PRs manually.
+Leave canonical wiki synchronization to its designated workflows.
 
 For interactive delivery, follow these steps.
 
@@ -82,7 +85,8 @@ For interactive delivery, follow these steps.
    placeholder, include `Closes #<issue-number>`, record verification, risk
    and rollback, and complete each required checkbox. Run `pnpm run lint:pr`
    before opening the PR. Verify its saved title, body, linked issue and head.
-7. Resolve review findings and verify checks against the final head.
+7. Complete independent review, resolve findings and verify checks against
+   the final head. Repeat after edits.
    The Office merges board assignments after review and successful checks.
    For interactive work, stop at the verified PR unless the user authorizes
    merge. Never bypass failing checks or branch protection.
