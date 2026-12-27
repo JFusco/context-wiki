@@ -50,6 +50,8 @@ GitHub installs use these exact workflows: `Wiki integrity` (`check`), `Sync con
 
    `node scripts/wiki/discover-plans.cjs --repo "$PROJECT_ROOT" --json "$GIT_DIR/wiki-plan-candidates.json"`
 
+   Exit 1 means partial coverage: continue with the recovered candidates, and report every `coverage.gaps` entry. Exit 2 is a failure.
+
 2. Draft evidence against the correct integration ref:
 
    `node scripts/wiki/audit-plan-candidates.cjs --manifest "$GIT_DIR/wiki-plan-candidates.json" --audit "$GIT_DIR/wiki-plan-audit.json" --repo "$PROJECT_ROOT" --base-branch main`
@@ -59,7 +61,7 @@ GitHub installs use these exact workflows: `Wiki integrity` (`check`), `Sync con
 
    `node scripts/wiki/apply-plan-audit.cjs --manifest "$GIT_DIR/wiki-plan-candidates.json" --audit "$GIT_DIR/wiki-plan-audit.json"`
 
-5. Rerun discovery and report unresolved ambiguity.
+5. Rerun discovery and report unresolved ambiguity and incomplete coverage.
 
 ## Maintain and validate
 

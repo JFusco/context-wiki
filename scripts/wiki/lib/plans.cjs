@@ -1,13 +1,16 @@
 "use strict";
 
+const { constants: { MAX_STRING_LENGTH }, isUtf8 } = require("node:buffer");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { StringDecoder } = require("node:string_decoder");
 const { digest, git, remoteSlug, walk, slash } = require("./common.cjs");
 const { splitFrontmatter, scalar, titleFromBody } = require("./frontmatter.cjs");
 
 const PLAN_PATH = /(^|\/)(plans?|docs\/plans?|\.claude\/plans?|\.cursor\/plans?)\/.*\.md$/i;
+const CODEX_PATH = /^\d{4}(\/\d{2}){0,2}$|^(\d{4}\/\d{2}\/\d{2}\/)?rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl(\.zst)?$/;
+const SESSION_EVENTS = new Set(["session_meta", "response_item", "event_msg"]);
+const MAX_GAP_LINES = 10;
 
 function cleanCursor(text) {
   const parsed = splitFrontmatter(text);
@@ -23,53 +26,130 @@ function planTitle(body) {
   return (String(body).match(/^#\s+(.+)$/m) || [])[1]?.trim().toLowerCase() || "";
 }
 
-/** A session log can be larger than one string can hold, so it is read a line at a time. */
-function* lines(file) {
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * A session log can be larger than one string can hold, so it is read a record at a time.
+ * Yields the bytes of each line, or null for a line longer than `limit`, which is skipped without being held.
+ */
+function* records(file, limit) {
   const fd = fs.openSync(file, "r");
-  const decoder = new StringDecoder("utf8");
   const buffer = Buffer.allocUnsafe(1 << 20);
-  let rest = "";
+  let parts = [];
+  let length = 0;
+  const add = (bytes) => {
+    length += bytes.length;
+    if (length > limit) parts = [];
+    else parts.push(Buffer.from(bytes));
+  };
+  const take = () => {
+    const record = length > limit ? null : Buffer.concat(parts, length);
+    parts = [];
+    length = 0;
+    return record;
+  };
   try {
     for (let size; (size = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0;) {
-      const parts = (rest + decoder.write(buffer.subarray(0, size))).split(/\r?\n/);
-      rest = parts.pop();
-      yield* parts;
+      const chunk = buffer.subarray(0, size);
+      let start = 0;
+      // A newline byte never occurs inside a multi-byte UTF-8 character.
+      for (let end; (end = chunk.indexOf(10, start)) !== -1; start = end + 1) {
+        add(chunk.subarray(start, end));
+        yield take();
+      }
+      add(chunk.subarray(start));
     }
-    rest += decoder.end();
-    if (rest) yield rest;
+    if (length) yield take();
   } finally {
     fs.closeSync(fd);
   }
 }
 
-function proposedPlans(file) {
+/** Assistant text, split wherever a part has an unsupported shape so that no plan is joined across the hole. */
+function assistantText(content) {
+  const parts = Array.isArray(content) ? content : [content];
+  const runs = [[]];
+  for (const part of parts) {
+    const text = Array.isArray(content) && isObject(part) ? part.text ?? "" : part;
+    if (typeof text === "string") runs.at(-1).push(text);
+    else runs.push([]);
+  }
+  return { texts: runs.map((run) => run.join("\n")), supported: runs.length === 1 };
+}
+
+/**
+ * Plans proposed in one Codex session log. Each record that cannot be evaluated goes to `onGap` as
+ * { reason, detail, line } and reading continues. A gap never carries record contents.
+ */
+function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGTH) {
   const byTitle = new Map();
   let cwd = "";
-  for (const line of lines(file)) {
-    if (!line.trim()) continue;
+  let line = 0;
+  const gap = (reason, detail) => onGap({ reason, detail, line });
+  const visit = (record) => {
+    if (!record) return gap("unsupported", "record-too-large");
+    if (!isUtf8(record)) return gap("malformed", "invalid-utf8");
+    const text = record.toString("utf8");
+    if (!text.trim()) return;
     let event;
-    try { event = JSON.parse(line); } catch { continue; }
-    if (event.type === "session_meta" && event.payload?.cwd) cwd = event.payload.cwd;
+    try { event = JSON.parse(text); } catch { return gap("malformed", "invalid-json"); }
+    if (!isObject(event) || (SESSION_EVENTS.has(event.type) && !isObject(event.payload))) return gap("unsupported", "record-shape");
     const payload = event.payload || {};
+    if (event.type === "session_meta" && payload.cwd) {
+      cwd = payload.cwd;
+      if (typeof cwd !== "string") gap("unsupported", "working-directory");
+    }
     const bodies = [];
     const item = payload.item || {};
-    if (item.type === "Plan" && typeof item.text === "string" && item.text.trim()) bodies.push(item.text);
+    if (item.type === "Plan") {
+      if (typeof item.text === "string") bodies.push(item.text);
+      else gap("unsupported", "plan-text");
+    }
     const role = payload.role || (payload.message && payload.message.role);
     if (role === "assistant") {
-      const content = payload.content || (payload.message && payload.message.content) || "";
-      const chunks = Array.isArray(content) ? content.map((part) => typeof part === "string" ? part : part.text || "").join("\n") : String(content);
-      for (const match of chunks.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) {
-        if (match[1].trim()) bodies.push(match[1]);
-      }
+      const { texts, supported } = assistantText(payload.content || (payload.message && payload.message.content) || "");
+      if (!supported) gap("unsupported", "message-content");
+      for (const chunk of texts) for (const match of chunk.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
     }
-    for (const text of bodies) {
-      const body = `${text.trim()}\n`;
+    for (const plan of bodies) {
+      const body = `${plan.trim()}\n`;
       const title = planTitle(body);
-      if (!title) continue;
-      byTitle.set(title, { body, cwd });
+      if (title) byTitle.set(title, { body, cwd });
     }
+  };
+  try {
+    for (const record of records(file, maxRecordBytes)) {
+      line++;
+      visit(record);
+    }
+  } catch (error) {
+    if (!error.code) throw error;
+    line++;
+    gap("unreadable", error.code);
   }
   return [...byTitle.values()];
+}
+
+/** Dated Codex paths hold only a timestamp and an ID. Any other name may be private, so only its hash is reported. */
+function sourceLabel(relative) {
+  const name = slash(relative);
+  return !name || CODEX_PATH.test(name) ? name || "." : `sha256:${digest(name).slice(0, 12)}`;
+}
+
+/** Collects what discovery could not evaluate, grouped so one damaged file cannot grow the result without bound. */
+function coverageLog() {
+  const gaps = new Map();
+  return {
+    add(store, file, { reason, detail, line }) {
+      const source = sourceLabel(path.relative(store.dir, file));
+      const key = JSON.stringify([store.label, source, reason, detail]);
+      const gap = gaps.get(key) || { store: store.label, source, reason, detail, count: 0, lines: [] };
+      gap.count++;
+      if (line && gap.lines.length < MAX_GAP_LINES) gap.lines.push(line);
+      gaps.set(key, gap);
+    },
+    result: () => ({ complete: gaps.size === 0, gaps: [...gaps.values()] }),
+  };
 }
 
 function sourceTimestamp(source) {
@@ -168,14 +248,30 @@ function discover(root, extraDirs = [], options = {}) {
   const all = [];
   const cutoff = options.sinceDays ? Date.now() - options.sinceDays * 86400000 : 0;
   const recent = (file) => !cutoff || fs.statSync(file).mtimeMs >= cutoff;
-  const localDirs = ["plans", "docs/plans", ".claude/plans", ".cursor/plans"].map((dir) => path.join(root, dir)).concat(extraDirs.map((dir) => path.resolve(root, dir)));
-  for (const dir of localDirs) for (const file of walk(dir, (name) => name.endsWith(".md")).filter(recent)) all.push(fromMarkdown(file, "repository", repo, true));
-  for (const file of walk(path.join(home, ".claude", "plans"), (name) => name.endsWith(".md")).filter(recent)) all.push(fromMarkdown(file, "claude", repo));
-  for (const file of walk(path.join(home, ".cursor", "plans"), (name) => name.endsWith(".md")).filter(recent)) all.push(fromMarkdown(file, "cursor", repo));
-  for (const store of [path.join(home, ".codex", "sessions"), path.join(home, ".codex", "archived_sessions")]) {
-    for (const file of walk(store, (name) => name.endsWith(".jsonl")).filter(recent)) {
-      for (const plan of proposedPlans(file)) all.push(candidate(plan.body, "codex", file, association(plan.body, plan.cwd, repo)));
+  const coverage = coverageLog();
+  const read = (store, extensions, visit) => {
+    const unreadable = (file, error) => {
+      if (!error.code) throw error;
+      coverage.add(store, file, { reason: "unreadable", detail: error.code });
+    };
+    for (const file of walk(store.dir, (name) => extensions.some((extension) => name.endsWith(extension)), unreadable)) {
+      try { if (recent(file)) visit(file); } catch (error) { unreadable(file, error); }
     }
+  };
+  const localStores = ["plans", "docs/plans", ".claude/plans", ".cursor/plans"].map((dir) => ({ label: `repository ${dir}`, dir: path.join(root, dir) }))
+    .concat(extraDirs.map((dir, index) => ({ label: `--plans-dir ${index + 1}`, dir: path.resolve(root, dir) })));
+  for (const store of localStores) read(store, [".md"], (file) => all.push(fromMarkdown(file, "repository", repo, true)));
+  for (const tool of ["claude", "cursor"]) read({ label: `${tool} plans`, dir: path.join(home, `.${tool}`, "plans") }, [".md"], (file) => all.push(fromMarkdown(file, tool, repo)));
+  for (const name of ["sessions", "archived_sessions"]) {
+    const store = { label: `codex ${name}`, dir: path.join(home, ".codex", name) };
+    read(store, [".jsonl", ".jsonl.zst"], (file) => {
+      if (file.endsWith(".zst")) {
+        // Codex briefly keeps both forms while it compresses a cold session; the plain one is read.
+        if (!fs.existsSync(file.slice(0, -".zst".length))) coverage.add(store, file, { reason: "unsupported", detail: "compressed-session" });
+        return;
+      }
+      for (const plan of proposedPlans(file, (gap) => coverage.add(store, file, gap))) all.push(candidate(plan.body, "codex", file, association(plan.body, plan.cwd, repo)));
+    });
   }
   if (!cutoff) all.push(...gitHistoryPlans(repo));
   const excluded = auditedDigests(root);
@@ -195,7 +291,7 @@ function discover(root, extraDirs = [], options = {}) {
   const candidates = collapseByTitle([...byDigest.values()]).sort((a, b) => a.id.localeCompare(b.id));
   const counts = { matched: 0, ambiguous: 0, unmatched: 0 };
   for (const item of candidates) counts[item.association]++;
-  return { version: 1, repository: repo, summary: { total: candidates.length, ...counts }, candidates };
+  return { version: 1, repository: repo, summary: { total: candidates.length, ...counts }, coverage: coverage.result(), candidates };
 }
 
 module.exports = { cleanCursor, proposedPlans, discover, association, collapseByTitle, normalizeTitle };

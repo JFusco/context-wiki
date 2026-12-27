@@ -58,7 +58,7 @@ function main() {
     ".github/workflows/wiki-check.yml", ".github/workflows/wiki-sync.yml", ".github/workflows/wiki-issue-sync.yml", ".github/workflows/wiki-sync-merge.yml",
     "wiki/MECHANICS.md", "scripts/wiki/merge-wiki-sync.cjs", "scripts/wiki/lib/merge-reads.cjs",
     "scripts/wiki/check.cjs", "scripts/wiki/navigate.cjs", "scripts/wiki/routing.cjs", "scripts/wiki/routing-policy.json",
-    "scripts/wiki/on-merge-sync.cjs", "scripts/wiki/reconcile-merges.cjs", "scripts/wiki/pre-commit.cjs", "scripts/wiki/refresh-issue-state.cjs",
+    "scripts/wiki/on-merge-sync.cjs", "scripts/wiki/reconcile-merges.cjs", "scripts/wiki/pre-commit.cjs", "scripts/wiki/discover-plans.cjs", "scripts/wiki/lib/common.cjs", "scripts/wiki/lib/plans.cjs", "scripts/wiki/refresh-issue-state.cjs",
     "scripts/wiki/lib/frontmatter.cjs", "scripts/wiki/lib/github-refs.cjs", "scripts/wiki/lib/wiki-graph.cjs", "scripts/wiki/lib/retired-links.cjs", "scripts/wiki/lib/vendor/markdown-it.cjs", "scripts/wiki/lib/vendor/markdown-it-LICENSE.txt",
   ];
   for (const relative of mirrored) {

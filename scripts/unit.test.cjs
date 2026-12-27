@@ -327,6 +327,131 @@ test("plans reads a session log a line at a time, across chunk boundaries and li
   assert.ok(found.every((item) => item.cwd === "/repo/demo"));
 });
 
+const planEvent = (text) => JSON.stringify({ type: "event_msg", payload: { item: { type: "Plan", text } } });
+const metaEvent = (cwd) => JSON.stringify({ type: "session_meta", payload: { cwd } });
+
+test("plans reports each record it cannot evaluate and keeps reading", (t) => {
+  const file = path.join(temp(t, "plans-gaps"), "session.jsonl");
+  const assistant = (content) => JSON.stringify({ type: "response_item", payload: { role: "assistant", content } });
+  const tagged = (title) => `<proposed_plan># ${title}\n\nBody.</proposed_plan>`;
+  write(file, Buffer.concat([
+    metaEvent("/repo/one"), // 1
+    planEvent("# First\n\nBody."),
+    "malformed{json",
+    "", "  \t\r", // blank lines are not gaps
+    "null", // 6
+    "[1]",
+    JSON.stringify({ type: "response_item", payload: "text" }),
+    JSON.stringify({ type: "compacted", payload: null }), // 9: unrelated events are not gaps
+    JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: "hello" } }),
+    assistant([{ type: "output_text", text: tagged("Second") }, null, { type: "image" }]), // 11
+    assistant([{ text: "<proposed_plan># Torn\n" }, { text: { nested: true } }, { text: "rest</proposed_plan>" }]),
+    JSON.stringify({ type: "event_msg", payload: { item: { type: "Plan", text: ["# Listed"] } } }), // 13
+    Buffer.from([0x22, 0xff, 0x22]),
+    planEvent("# Third\n\nBody."), // 15
+    '{"type":"event_msg","payload":{"item":{"type":"Plan","text":"# Cut',
+  ].flatMap((line) => [Buffer.from(line), Buffer.from("\n")])));
+
+  const gaps = [];
+  const found = plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.reason, gap.detail]));
+  assert.deepEqual(found.map((item) => item.body.split("\n")[0]), ["# First", "# Second", "# Third"]);
+  assert.deepEqual(gaps, [
+    [3, "malformed", "invalid-json"],
+    [6, "unsupported", "record-shape"],
+    [7, "unsupported", "record-shape"],
+    [8, "unsupported", "record-shape"],
+    [11, "unsupported", "message-content"],
+    [12, "unsupported", "message-content"],
+    [13, "unsupported", "plan-text"],
+    [14, "malformed", "invalid-utf8"],
+    [16, "malformed", "invalid-json"],
+  ]);
+});
+
+test("plans skips a record too large to hold and resumes at the next one", (t) => {
+  const file = path.join(temp(t, "plans-oversized"), "session.jsonl");
+  write(file, [metaEvent("/repo/one"), planEvent("# Before"), "x".repeat(3 << 20), planEvent("# After")].join("\n"));
+
+  const gaps = [];
+  const found = plans.proposedPlans(file, (gap) => gaps.push(gap), 1 << 20);
+  assert.deepEqual(found.map((item) => item.body), ["# Before\n", "# After\n"]);
+  assert.deepEqual(gaps, [{ reason: "unsupported", detail: "record-too-large", line: 3 }]);
+});
+
+test("plans keeps multi-byte characters split at every offset of a read boundary", (t) => {
+  const root = temp(t, "plans-split");
+  const READ = 1 << 20;
+  for (let shift = 0; shift < 5; shift++) {
+    const file = path.join(root, `${shift}.jsonl`);
+    const empty = Buffer.byteLength(planEvent("# Split \n\n"));
+    const text = `# Split ${"a".repeat(READ - empty - shift)}🧭é\n\nEnd.`;
+    write(file, `${planEvent(text)}\n${planEvent("# Last 計画")}`);
+    const gaps = [];
+    assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push(gap)).map((item) => item.body), [`${text}\n`, "# Last 計画\n"]);
+    assert.deepEqual(gaps, []);
+  }
+});
+
+test("plans follows working directory changes and keeps the latest revision of a repeated title", (t) => {
+  const file = path.join(temp(t, "plans-cwd"), "session.jsonl");
+  write(file, [
+    metaEvent("/repo/one"), planEvent("# Shared\n\nOld."), planEvent("# Only one"),
+    "malformed{json",
+    metaEvent("/repo/two"), planEvent("# SHARED\n\nNew."),
+    metaEvent({ path: "/repo/three" }), planEvent("# Unplaced"),
+  ].join("\n"));
+
+  const gaps = [];
+  assert.deepEqual(plans.proposedPlans(file, (gap) => gaps.push([gap.line, gap.detail])), [
+    { body: "# SHARED\n\nNew.\n", cwd: "/repo/two" },
+    { body: "# Only one\n", cwd: "/repo/one" },
+    { body: "# Unplaced\n", cwd: { path: "/repo/three" } },
+  ]);
+  assert.deepEqual(gaps, [[4, "invalid-json"], [7, "working-directory"]]);
+});
+
+test("plans discovery reports unreadable and compressed sources, groups repeats, and still reads the rest", (t) => {
+  const root = makeGit(t, "coverage-repo");
+  const home = temp(t, "coverage-home");
+  const previous = process.env.WIKI_HOME;
+  process.env.WIKI_HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.WIKI_HOME; else process.env.WIKI_HOME = previous; });
+  const id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+  const rollout = `rollout-2026-01-02T03-04-05-${id}.jsonl`;
+  const sessions = path.join(home, ".codex", "sessions");
+  const archived = path.join(home, ".codex", "archived_sessions");
+  write(path.join(sessions, "2026", "01", "02", rollout), `${"bad{\n".repeat(25)}${metaEvent(root)}\n${planEvent("# Kept")}`);
+  write(path.join(archived, `${rollout}.zst`), "compressed");
+  write(path.join(sessions, "both.jsonl"), metaEvent(root));
+  write(path.join(sessions, "both.jsonl.zst"), "compressed");
+
+  const manifest = plans.discover(root);
+  assert.deepEqual(manifest.candidates.map((item) => [item.title, item.association]), [["Kept", "matched"]]);
+  assert.deepEqual(manifest.coverage, { complete: false, gaps: [
+    { store: "codex sessions", source: `2026/01/02/${rollout}`, reason: "malformed", detail: "invalid-json", count: 25, lines: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+    { store: "codex archived_sessions", source: `${rollout}.zst`, reason: "unsupported", detail: "compressed-session", count: 1, lines: [] },
+  ] });
+
+  if (process.getuid?.() === 0 || process.platform === "win32") return; // File modes do not restrict these.
+  const locked = [path.join(sessions, "locked.jsonl"), path.join(home, ".claude", "plans", "locked.md"), path.join(home, ".cursor", "plans")];
+  write(locked[0], planEvent("# Hidden"));
+  write(locked[1], "# Hidden\n");
+  fs.mkdirSync(locked[2], { recursive: true });
+  let blocked;
+  try {
+    for (const target of locked) fs.chmodSync(target, 0);
+    blocked = plans.discover(root);
+  } finally {
+    for (const target of locked) fs.chmodSync(target, 0o700);
+  }
+  assert.deepEqual(blocked.candidates.map((item) => item.title), ["Kept"]);
+  assert.deepEqual(blocked.coverage.gaps.filter((gap) => gap.reason === "unreadable").map(({ store, source, detail }) => [store, source.slice(0, 7), detail]), [
+    ["claude plans", "sha256:", "EACCES"],
+    ["cursor plans", ".", "EACCES"],
+    ["codex sessions", "sha256:", "EACCES"],
+  ]);
+});
+
 test("plans classifies repository associations by strongest available evidence", () => {
   const repo = { root: "/work/context-wiki", slug: "example/context-wiki", tracked: ["src/runtime.js", "README.md"] };
 
