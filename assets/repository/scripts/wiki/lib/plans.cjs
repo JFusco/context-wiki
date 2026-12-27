@@ -10,6 +10,7 @@ const { splitFrontmatter, scalar, titleFromBody } = require("./frontmatter.cjs")
 const PLAN_PATH = /(^|\/)(plans?|docs\/plans?|\.claude\/plans?|\.cursor\/plans?)\/.*\.md$/i;
 const CODEX_PATH = /^\d{4}(\/\d{2}){0,2}$|^(\d{4}\/\d{2}\/\d{2}\/)?rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl(\.zst)?$/;
 const SESSION_EVENTS = new Set(["session_meta", "response_item", "event_msg"]);
+const PLAN_PAYLOADS = new Set(["message", "item_completed"]);
 const TEXT_PARTS = new Set([undefined, "text", "input_text", "output_text"]);
 const MEDIA_PARTS = new Set(["input_image", "input_audio"]);
 const MESSAGE_ROLES = new Set(["assistant", "user", "system", "developer", "tool"]);
@@ -101,6 +102,33 @@ function messagesIn(payload) {
 }
 
 /**
+ * What a record holds, going by its declared types: "message", "item" (a completed one) or "other". Undefined when
+ * that cannot be told.
+ */
+function recordKind(event, payload, messages) {
+  const { type, item } = payload;
+  const carriesItems = event.type === "event_msg";
+  // A plan payload without its envelope, or in the wrong one, is damaged. Any other named record is unrelated.
+  if (!carriesItems && event.type !== "response_item") return PLAN_PAYLOADS.has(event.type) || PLAN_PAYLOADS.has(type) ? undefined : "other";
+  if (type === undefined) {
+    // Older records leave the type out, so exactly one known shape must be present.
+    const hasItem = carriesItems && item !== undefined;
+    if (hasItem === messages.length > 0) return undefined;
+    return hasItem ? "item" : "message";
+  }
+  if (type === "message") return "message";
+  if (type === "item_completed") return carriesItems ? "item" : undefined;
+  return isNamed(type) ? "other" : undefined;
+}
+
+/** Whether a record holds a Plan item or assistant message that its kind does not allow. Such a plan is reported, never read. */
+function hasMisplacedPlan(kind, payload, messages) {
+  // An item_started event holds the same item before it is complete.
+  const plan = isObject(payload.item) && payload.item.type === "Plan" && payload.type !== "item_started";
+  return (plan && kind !== "item") || (kind !== "message" && messages.some(({ role, content }) => role === "assistant" && content !== undefined));
+}
+
+/**
  * Plans proposed in one Codex session log. Each record that cannot be evaluated goes to `onGap` as
  * { reason, detail, line } and reading continues. A gap never carries record contents.
  */
@@ -117,41 +145,41 @@ function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGT
     let event;
     try { event = JSON.parse(text); } catch { return gap("malformed", "invalid-json"); }
     if (!isObject(event)) return gap("unsupported", "record-shape");
-    if (SESSION_EVENTS.has(event.type) && !isObject(event.payload)) {
-      if (event.type === "session_meta") cwd = "";
+    const payload = isObject(event.payload) ? event.payload : {};
+    if (!isNamed(event.type) || (SESSION_EVENTS.has(event.type) && payload !== event.payload)) {
+      // This may have been a directory change, so later plans must not be matched by the previous one.
+      if (event.type === "session_meta" || payload.cwd !== undefined) cwd = "";
       return gap("unsupported", "record-shape");
     }
-    const payload = event.payload || {};
     if (event.type === "session_meta") {
       // A missing or unusable directory must not leave later plans matched by the previous one. The Windows rule also accepts POSIX paths.
       const usable = typeof payload.cwd === "string" && path.win32.isAbsolute(payload.cwd);
       cwd = usable ? payload.cwd : "";
       if (!usable) gap("unsupported", "working-directory");
     }
-    const bodies = [];
-    const { item } = payload;
     const messages = messagesIn(payload);
-    // Codex names the type of every payload in these events. Without it, only a recognized shape can be evaluated.
-    const session = event.type === "response_item" || event.type === "event_msg";
-    const untyped = session && !isNamed(payload.type);
-    if (untyped && item === undefined && !messages.length) gap("unsupported", "record-shape");
-    if (isObject(item) && item.type === "Plan") {
-      if (typeof item.text === "string") bodies.push(item.text);
-      else gap("unsupported", "plan-text");
-    } else if (session && (payload.type === "item_completed" || (untyped && item !== undefined))) {
+    const kind = recordKind(event, payload, messages);
+    if (!kind || hasMisplacedPlan(kind, payload, messages)) gap("unsupported", "record-shape");
+    const bodies = [];
+    if (kind === "item") {
+      const { item } = payload;
       if (!isObject(item) || !isNamed(item.type)) gap("unsupported", "completed-item");
+      else if (item.type === "Plan") {
+        if (typeof item.text === "string") bodies.push(item.text);
+        else gap("unsupported", "plan-text");
+      }
     }
-    // Other payload types, such as reasoning, may have content without a role.
-    const needsRole = session && (untyped || payload.type === "message" || isObject(payload.message));
-    const damage = new Set();
-    for (const { role, content } of messages) {
-      if (role === "assistant") {
-        const { texts, supported } = assistantText(content);
-        if (!supported) damage.add("message-content");
-        for (const text of texts) for (const match of text.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
-      } else if (needsRole && !MESSAGE_ROLES.has(role)) damage.add("message-role");
+    if (kind === "message") {
+      const damage = new Set();
+      for (const { role, content } of messages) {
+        if (role === "assistant") {
+          const { texts, supported } = assistantText(content);
+          if (!supported) damage.add("message-content");
+          for (const text of texts) for (const match of text.matchAll(/<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>/g)) bodies.push(match[1]);
+        } else if (!MESSAGE_ROLES.has(role)) damage.add("message-role");
+      }
+      for (const detail of damage) gap("unsupported", detail);
     }
-    for (const detail of damage) gap("unsupported", detail);
     for (const plan of bodies) {
       const body = `${plan.trim()}\n`;
       const title = planTitle(body);

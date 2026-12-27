@@ -516,6 +516,76 @@ test("plans reports a completed item or session payload it cannot identify", (t)
   check({ type: "token_count", info: null }, kept, []);
 });
 
+test("plans reports a record whose type is missing or does not fit its payload", (t) => {
+  const file = path.join(temp(t, "plans-envelope"), "session.jsonl");
+  const shape = [[3, "unsupported", "record-shape"]];
+  const kept = ["# Same\n\nValid."];
+  const check = (record, gaps) => assert.deepEqual(readBetween(file, record), { bodies: kept, gaps }, JSON.stringify(record));
+  const content = [{ type: "output_text", text: "<proposed_plan># Same\n\nReplaced.</proposed_plan>" }];
+  const item = { type: "Plan", text: "# Same\n\nReplaced." };
+  const payloads = [{ type: "message", role: "assistant", content }, { type: "message", content }, { type: "item_completed", item }, { type: "item_completed", item: null }];
+
+  check({}, shape);
+  for (const type of [undefined, null, "", " ", 7, false, ["event_msg"], {}]) {
+    for (const payload of [undefined, null, {}, ...payloads]) check({ type, payload }, shape);
+  }
+  // A plan payload in an envelope that does not carry it, or without one.
+  for (const payload of payloads) {
+    check({ type: "event_message", payload }, shape);
+    check(payload, shape);
+  }
+  check({ type: "response_item", payload: { type: "item_completed", item } }, shape);
+  check({ type: "response_item", payload: { item } }, shape);
+  // Named records of any other type are unrelated.
+  for (const type of ["turn_context", "world_state", "token_usage_record", "future_record"]) check({ type, payload: { cwd: "/repo/one" } }, []);
+  check({ type: "inter_agent_communication", payload: { author: "a", recipient: "b", content: "Hi." } }, []);
+  check({ type: "realtime_item", payload: { type: "transcript_segment", role: "assistant", text: "Hi." } }, []);
+});
+
+test("plans clears the working directory when the record that may have changed it has no type", (t) => {
+  const file = path.join(temp(t, "plans-envelope-cwd"), "session.jsonl");
+  const cwds = (record) => {
+    write(file, [metaEvent("/repo/one"), JSON.stringify(record), planEvent("# After")].join("\n"));
+    return plans.proposedPlans(file).map((item) => item.cwd);
+  };
+  assert.deepEqual(cwds({ payload: { cwd: "/repo/two" } }), [""]);
+  assert.deepEqual(cwds({ type: 7, payload: { cwd: null } }), [""]);
+  assert.deepEqual(cwds({ payload: { type: "message" } }), ["/repo/one"]);
+});
+
+test("plans never reads a plan from a record of another kind", (t) => {
+  const file = path.join(temp(t, "plans-misplaced"), "session.jsonl");
+  const shape = [[3, "unsupported", "record-shape"]];
+  const kept = ["# Same\n\nValid."];
+  const replaced = ["# Same\n\nReplaced."];
+  const check = (type, payload, bodies, gaps) => assert.deepEqual(readBetween(file, { type, payload }), { bodies, gaps }, JSON.stringify(payload));
+  const tagged = (text) => [{ type: "output_text", text: `<proposed_plan># Same\n\n${text}</proposed_plan>` }];
+  const item = { type: "Plan", text: "# Same\n\nForged." };
+
+  // An extra item is not a completed plan.
+  check("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Hi." }], item }, kept, shape);
+  check("response_item", { role: "user", content: "Hi.", item }, kept, shape);
+  check("response_item", { type: "reasoning", summary: [], item }, kept, shape);
+  check("event_msg", { type: "agent_message", message: "Hi.", item }, kept, shape);
+  check("event_msg", { type: "item_complete", item }, kept, shape);
+  check("event_msg", { role: "user", content: "Hi.", item }, kept, shape);
+  check("event_msg", { type: 7, item }, kept, shape);
+  check("turn_context", { cwd: "/repo/one", item }, kept, shape);
+  // Nor is an extra message an assistant reply, while the record's own plan still counts.
+  check("response_item", { type: "reasoning", role: "assistant", content: tagged("Forged.") }, kept, shape);
+  check("turn_context", { role: "assistant", content: tagged("Forged.") }, kept, shape);
+  check("event_msg", { type: "item_completed", item: { ...item, text: "# Same\n\nReplaced." }, role: "assistant", content: tagged("Forged.") }, replaced, shape);
+  check("response_item", { type: "message", role: "assistant", content: tagged("Replaced."), item }, replaced, shape);
+  // Supported records, with and without a payload type.
+  check("event_msg", { type: "item_completed", item: { ...item, text: "# Same\n\nReplaced." } }, replaced, []);
+  check("event_msg", { item: { ...item, text: "# Same\n\nReplaced." } }, replaced, []);
+  check("response_item", { type: "message", role: "assistant", content: tagged("Replaced.") }, replaced, []);
+  // Valid records that use the same fields for something else.
+  check("event_msg", { type: "item_started", item: { type: "Plan", id: "1", text: "" } }, kept, []);
+  check("event_msg", { type: "raw_response_item", item: { type: "message", role: "assistant", content: [] } }, kept, []);
+  check("response_item", { type: "message", role: "user", content: "Hi.", item: { type: "Other" } }, kept, []);
+});
+
 test("plans reports a compressed session unless its plain copy was evaluated", (t) => {
   const root = makeGit(t, "compressed-repo");
   const home = temp(t, "compressed-home");

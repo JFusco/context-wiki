@@ -14,7 +14,7 @@
     "scripts/wiki/lib/dates.cjs": "f12fe50458cb08ce74f9d06cb3112f1e37ac2a98eaaa9f7c8a94b90aaf0773db",
     "scripts/wiki/lib/frontmatter.cjs": "c0e02c1072e18b3fbfaeb9b81851a993e7ae9a5c86d42e497340a4009498237b",
     "scripts/wiki/lib/github-refs.cjs": "fc4668d0fba3b21fe28fd9fe0d29e9c15c214467432eaac02eb144191c561c1b",
-    "scripts/wiki/lib/plans.cjs": "37fefe26b3b66d1e5d5a7d6d115d229b5873abae63f07f3afc80829a1bbb1287",
+    "scripts/wiki/lib/plans.cjs": "f7a372f46abb1ccd23dbb13503b91afe2dbe9924839de9b93af3d42f9e5e6020",
     "scripts/wiki/lib/wiki-graph.cjs": "467253913e0a4b7fe2c7a2985d5011830d61b0b4f688739126aa9e7e9b492502",
     "scripts/wiki/merge-wiki-sync.cjs": "427a131fa33a33b43c71bd7dd13ba8a8549ced3c30907638db9816ce1267be81",
     "scripts/wiki/navigate.cjs": "fb1f28f72a2fc1c71ece2abed25e116539f8177aef19c9b4068e5be59bda3188",
