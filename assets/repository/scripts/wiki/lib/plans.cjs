@@ -91,14 +91,17 @@ function assistantText(content) {
 /**
  * Messages held by one payload, each with the role that applies to its own content. A nested message without a role
  * takes the outer one, never the reverse. The outer message comes last, so its revision of a title wins.
+ * A nested message is marked stray, and must not be read, when the payload already says what it holds: a typed message
+ * has its own role and content, and a message from anyone else cannot contain an assistant reply.
  */
 function messagesIn(payload) {
   const outer = { role: payload.role, content: payload.content };
   if (!isObject(payload.message)) return payload.type === "message" || outer.role !== undefined || outer.content !== undefined ? [outer] : [];
   const { role = outer.role, content } = payload.message;
+  const stray = payload.type === "message" || (role === "assistant" && outer.role !== undefined && outer.role !== role);
   // Without content of its own, an outer message with the same role, or none, only wraps the nested one.
-  const wrapper = (outer.content ?? null) === null && (outer.role === undefined || outer.role === role);
-  return wrapper ? [{ role, content }] : [{ role, content }, outer];
+  const wrapper = !stray && (outer.content ?? null) === null && (outer.role === undefined || outer.role === role);
+  return wrapper ? [{ role, content }] : [{ role, content, stray }, outer];
 }
 
 /**
@@ -116,16 +119,17 @@ function recordKind(event, payload, messages) {
     if (hasItem === messages.length > 0) return undefined;
     return hasItem ? "item" : "message";
   }
-  if (type === "message") return "message";
+  if (type === "message") return carriesItems ? undefined : "message";
   if (type === "item_completed") return carriesItems ? "item" : undefined;
   return isNamed(type) ? "other" : undefined;
 }
 
-/** Whether a record holds a Plan item or assistant message that its kind does not allow. Such a plan is reported, never read. */
+/** Whether a record holds a Plan item or message that its kind does not allow. Such a plan is reported, never read. */
 function hasMisplacedPlan(kind, payload, messages) {
   // An item_started event holds the same item before it is complete.
   const plan = isObject(payload.item) && payload.item.type === "Plan" && payload.type !== "item_started";
-  return (plan && kind !== "item") || (kind !== "message" && messages.some(({ role, content }) => role === "assistant" && content !== undefined));
+  if (plan && kind !== "item") return true;
+  return messages.some(({ role, content, stray }) => kind === "message" ? stray : role === "assistant" && content !== undefined);
 }
 
 /**
@@ -171,7 +175,8 @@ function proposedPlans(file, onGap = () => {}, maxRecordBytes = MAX_STRING_LENGT
     }
     if (kind === "message") {
       const damage = new Set();
-      for (const { role, content } of messages) {
+      for (const { role, content, stray } of messages) {
+        if (stray) continue;
         if (role === "assistant") {
           const { texts, supported } = assistantText(content);
           if (!supported) damage.add("message-content");

@@ -473,6 +473,7 @@ test("plans reads each message by its own role and reports one it cannot classif
   const kept = ["# Same\n\nValid."];
   const replaced = ["# Same\n\nReplaced."];
   const role = [[3, "unsupported", "message-role"]];
+  const shape = [[3, "unsupported", "record-shape"]];
   const check = (record, bodies, gaps) => assert.deepEqual(readBetween(file, record), { bodies, gaps }, JSON.stringify(record));
 
   for (const bad of [undefined, null, "", "asistant", 7, false, ["assistant"], {}]) {
@@ -485,14 +486,26 @@ test("plans reads each message by its own role and reports one it cannot classif
     // The nested text belongs to someone else, so only the outer message counts.
     check(response({ role: "assistant", content: "No plan.", message: { role: other, content } }), kept, []);
     check(response({ role: "assistant", message: { role: other, content } }), kept, [[3, "unsupported", "message-content"]]);
-    check(response({ role: other, content, message: { role: "assistant", content: "No plan." } }), kept, []);
-    check(response({ role: other, content: "No plan.", message: { role: "assistant", content } }), replaced, []);
+    // An assistant reply inside someone else's message is a conflict, so it is reported and not read.
+    for (const type of [undefined, "message"]) {
+      check(response({ type, role: other, content: "No plan.", message: { role: "assistant", content } }), kept, shape);
+      check(response({ type, role: other, message: { role: "assistant", content } }), kept, shape);
+      check(response({ type, role: other, content, message: { role: "assistant", content: "No plan." } }), kept, shape);
+    }
   }
   check(response({ role: "assistant", message: { role: null, content } }), kept, [...role, [3, "unsupported", "message-content"]]);
   check(response({ content, message: { role: "assistant", content: "No plan." } }), kept, role);
   check(response({ role: "assistant", content }), replaced, []);
   check(response({ role: "assistant", message: { content } }), replaced, []);
   check(response({ role: "assistant", message: { role: "assistant", content } }), replaced, []);
+  check({ type: "event_msg", payload: { message: { role: "assistant", content } } }, replaced, []);
+  check({ type: "event_msg", payload: { role: "assistant", content } }, replaced, []);
+  // A typed message is read by its own role and content only, whatever else is nested in it.
+  for (const nested of [{ role: "assistant", content }, { role: "user", content }, { role: null, content }, { content }]) {
+    check(response({ type: "message", role: "user", content: "No plan.", message: nested }), kept, shape);
+    check(response({ type: "message", role: "assistant", content: "No plan.", message: nested }), kept, shape);
+    check(response({ type: "message", role: "assistant", content, message: { ...nested, content: "No plan." } }), replaced, shape);
+  }
   // Valid records that are not messages have no role to report.
   check(response({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: "Thinking." }] }), kept, []);
   check(response({ type: "agent_message", author: "a", recipient: "b", content: [{ type: "input_text", text: "Hi." }] }), kept, []);
@@ -534,6 +547,9 @@ test("plans reports a record whose type is missing or does not fit its payload",
     check({ type: "event_message", payload }, shape);
     check(payload, shape);
   }
+  for (const payload of payloads.slice(0, 2)) check({ type: "event_msg", payload }, shape);
+  check({ type: "event_msg", payload: { type: "message", role: "user", content: "Hi." } }, shape);
+  check({ type: "event_msg", payload: { type: "message", message: { role: "assistant", content } } }, shape);
   check({ type: "response_item", payload: { type: "item_completed", item } }, shape);
   check({ type: "response_item", payload: { item } }, shape);
   // Named records of any other type are unrelated.
