@@ -8,5 +8,18 @@
     "schedule": [
       "* * * * 1"
     ]
-  }
+  },
+  "packageRules": [
+    {
+      "description": "Upgrade Commitlint together with the repository pin checks and release tests.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@commitlint/cli",
+        "@commitlint/config-conventional"
+      ],
+      "allowedVersions": "20.5.3"
+    }
+  ]
 }

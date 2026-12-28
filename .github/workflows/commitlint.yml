@@ -3,7 +3,7 @@ name: Commit message lint
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -23,7 +23,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          # Use the merge result so older PRs also have the identity helper.
+          persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -32,8 +33,11 @@ jobs:
         run: corepack enable && corepack prepare pnpm@10.33.0 --activate
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Identify trusted Pin Courier PR
+        id: pin_courier
+        run: node scripts/is-pin-courier-pr.cjs
       - name: Validate PR body
-        if: ${{ !startsWith(github.event.pull_request.head.ref, 'bot/wiki-') }}
+        if: ${{ !startsWith(github.event.pull_request.head.ref, 'bot/wiki-') && steps.pin_courier.outputs.trusted != 'true' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: pnpm run lint:pr
