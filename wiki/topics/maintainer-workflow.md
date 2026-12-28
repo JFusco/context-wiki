@@ -49,3 +49,7 @@ prevents duplicate issues and competing writers on an assigned branch.
 with Monday lockfile maintenance. Pin Courier proposes updates. The Office
 reviews and merges eligible update PRs, including retained Dependabot work.
 The Dependency Dashboard is an inventory and stays in Block.
+
+## Dependency pull requests
+
+Only ready same-repository Renovate PRs from the verified Pin Courier app use the generated dependency description in place of the human checklist. Title, commit and Quality checks remain mandatory. Update the CLI, conventional preset, installer validation and Renovate version constraint together when upgrading Commitlint.
