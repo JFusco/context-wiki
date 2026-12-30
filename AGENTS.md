@@ -14,6 +14,20 @@ This repository packages the global `wiki` skill. The repository root is canonic
 
 Keep `CLAUDE.md` as a one-line import of this file: `@AGENTS.md`.
 
+## Code and folder structure
+
+Keep installer and validation code in `scripts/`, repository templates in
+`assets/` and test inputs in `scripts/fixtures/`. Change the canonical
+source first and check its installed behavior with the matching tests.
+
+Keep files focused on one responsibility. Follow the surrounding folder
+layout and naming conventions. Split independent behavior into its own file
+and test it at the boundary it changes.
+
+### Project workflows
+
+[Verification](#validation) · [Git delivery](#git-delivery-flow) · [Graphify](#graphify-repository-workflow) · [Context wiki](#context-wiki)
+
 ## Change rules
 
 - Keep instructions concise and put deterministic behavior in scripts.
