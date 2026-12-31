@@ -43,6 +43,7 @@ function main() {
     if (!workflow.includes('FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true') || !workflow.includes('node-version: "24.14.0"')) errors.push("every canonical workflow must use Node 24.14.0");
   }
   for (const workflow of wikiWorkflows) if (/corepack|pnpm install|playwright install/i.test(workflow)) errors.push("portable wiki workflows must not install application dependencies or browsers");
+  for (const workflow of wikiWorkflows) if (!/\n {10}package-manager-cache: false\n/.test(workflow)) errors.push("portable wiki workflows must disable automatic package manager caching in setup-node");
   if (!wikiWorkflows[0].includes("run: node scripts/wiki/check.cjs") || /\n\s+push:/.test(wikiWorkflows[0])) errors.push("Wiki integrity must run the direct Node check without a main push trigger");
   if (!wikiWorkflows[2].includes('cron: "30 11 * * 1"') || !wikiWorkflows[2].includes("scripts/wiki/reconcile-merges.cjs")) errors.push("weekly wiki maintenance must refresh issue state and reconcile missed merges");
   if (!wikiWorkflows[3].includes("run: |") || !wikiWorkflows[3].includes("node scripts/wiki/merge-wiki-sync.cjs") || !wikiWorkflows[3].includes("secrets.BOT_TOKEN") || !/\n\s+WIKI_REQUIRED_CHECKS: \S/.test(wikiWorkflows[3]) || /\n\s+(?:push|pull_request|pull_request_target):/.test(wikiWorkflows[3])) errors.push("Merge wiki PRs must run the default-branch merger with BOT_TOKEN, WIKI_REQUIRED_CHECKS and no pull request trigger");

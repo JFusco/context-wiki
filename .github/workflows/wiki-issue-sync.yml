@@ -43,6 +43,8 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24.14.0"
+          # Newer setup-node releases cache npm by default and fail without a lockfile.
+          package-manager-cache: false
       - name: Refresh cited issues and reconcile missed merges
         id: refresh
         run: |
