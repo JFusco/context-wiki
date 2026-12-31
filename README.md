@@ -203,6 +203,14 @@ After processing a batch, the CLI writes its JSON summary before exiting. Per-PR
 
 `Sync context wiki` is merge-event driven and supports manual replay by merged PR number or an optional `since` date; with neither input it inspects the preceding 90 days. It records every same- or cross-repository issue cited with a GitHub closing keyword, merges that evidence into an existing journal when present, and ignores arbitrary or fenced citations. GitHub file status distinguishes newly authored journals from formatting-only edits to historical journals; modified journals are reused only when their PR metadata is pending or already names the merged PR. `Sync wiki issue state` runs Mondays at `30 11 * * 1`, refreshes cited issue state, and runs the same missed-merge audit. Both use dependency-free Node scripts, paginate GitHub REST evidence, suppress unavailable Graphify bot hooks, use authenticated force-with-lease, reuse an unchanged maintenance PR, and reopen an unmerged bot PR when appropriate. `Wiki integrity` also invokes `node scripts/wiki/check.cjs` directly, so portable wiki jobs do not install application dependencies or browsers.
 
+All four workflows set `package-manager-cache: false` on `actions/setup-node`.
+They run Node scripts directly, so a project that declares npm in `package.json`
+needs no root lockfile. Newer `setup-node` releases would otherwise detect npm,
+try to restore its cache and fail before any wiki script runs. The pinned v4
+action never caches by default and does not declare this input. Until the pin
+moves to a release that does, GitHub shows a harmless `Unexpected input(s)
+'package-manager-cache'` warning on these jobs.
+
 The installer spreads hourly merge checks by repository name. Repository reads use
 the workflow token and retry HTTP 502, 503 and 504 twice with increasing randomized
 delays. Quota errors, denied access and persistent outages stay visible. An empty

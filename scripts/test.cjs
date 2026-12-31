@@ -1269,3 +1269,4 @@ test("wiki writer pathspec stages only authored Markdown", () => {
 });
 
 require("./unit.test.cjs");
+require("./workflow-cache.test.cjs");
