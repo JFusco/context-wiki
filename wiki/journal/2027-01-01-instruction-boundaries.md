@@ -1,6 +1,8 @@
 ---
 topics: [maintainer-workflow]
 plans: [2027-01-01-keep-template-guidance-out-of-installed-projects-df71898f82.md]
+issue: 'https://github.com/jfusco/context-wiki/issues/93'
+issues: ['https://github.com/jfusco/context-wiki/issues/93']
 ---
 
 # Keep template guidance out of installed projects
