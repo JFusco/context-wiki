@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
+require("./instructions.test.cjs");
 
 const SKILL = path.resolve(__dirname, "..");
 const WIKI_SCRIPTS = path.join(SKILL, "assets", "repository", "scripts", "wiki");
@@ -875,6 +876,38 @@ test("installer upserts managed blocks idempotently and honors dry-run", (t) => 
   installer.upsertBlock(dryFile, first, start, end, true, dryRun);
   assert.equal(fs.existsSync(dryFile), false);
   assert.equal(dryRun.length, 1);
+});
+
+test("installation and update preserve project and accessibility guidance at both scopes", (t) => {
+  const root = temp(t, "recipient");
+  const accessibility = [
+    "<!-- accessibility-standards:start -->",
+    "Keep accessibility guidance.",
+    "<!-- accessibility-standards:end -->",
+  ].join("\n");
+  const local = "# Project rules\n\n" + accessibility;
+  const wiki = "<!-- wiki-skill:start -->\nOld wiki block\n<!-- wiki-skill:end -->";
+  const nested = "# Component rules\n\n" + accessibility + "\n";
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  write(path.join(root, "AGENTS.md"), local + "\n\n" + wiki + "\nKeep this footer.\n");
+  write(path.join(root, "CLAUDE.md"), "@AGENTS.md\n");
+  write(path.join(root, "components/AGENTS.md"), nested);
+  write(path.join(root, "components/CLAUDE.md"), "@AGENTS.md\n");
+
+  const expected = local + "\n\n" + installer.managedAgentsText({}) + "\nKeep this footer.\n";
+  for (const command of ["init-repository.cjs", "update-repository.cjs", "update-repository.cjs"]) {
+    const result = spawnSync(process.execPath, [path.join(__dirname, command), "--repo", root], {
+      cwd: root, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(read("AGENTS.md"), expected);
+    assert.equal(read("CLAUDE.md"), "@AGENTS.md\n");
+    assert.equal(read("components/AGENTS.md"), nested);
+    assert.equal(read("components/CLAUDE.md"), "@AGENTS.md\n");
+    const managed = Object.keys(JSON.parse(read("wiki/.wiki-kit.json")).files);
+    assert.ok(managed.includes("scripts/wiki/check.cjs"));
+    assert.deepEqual(managed.filter(file => /(^|\/)(AGENTS|CLAUDE)\.md$/.test(file)), []);
+  }
 });
 
 test("installer preserves a standalone CLAUDE import and manages other content", (t) => {

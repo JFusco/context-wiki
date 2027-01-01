@@ -53,3 +53,9 @@ The Dependency Dashboard is an inventory and stays in Block.
 ## Dependency pull requests
 
 Only ready same-repository Renovate PRs from the verified Pin Courier app use the generated dependency description in place of the human checklist. Title, commit and Quality checks remain mandatory. Update the CLI, conventional preset, installer validation and Renovate version constraint together when upgrading Commitlint.
+
+## Keep template guidance out of installed projects
+
+The [maintainer guide](../../assets/AGENTS.md) stays above the copied tree. Receiving projects retain their own instructions. The installer owns the wiki block and the updater delegates to it.
+
+[Decision and verification](../journal/2027-01-01-instruction-boundaries.md)
