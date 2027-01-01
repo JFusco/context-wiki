@@ -16,15 +16,34 @@ Keep `CLAUDE.md` as a one-line import of this file: `@AGENTS.md`.
 
 ## Code and folder structure
 
-Keep installer and validation code in `scripts/`, repository templates in
-`assets/` and test inputs in `scripts/fixtures/`. Change the canonical
-source first and check its installed behavior with the matching tests.
+- [Template maintenance](assets/AGENTS.md) applies to installer, updater,
+  validator, managed block, hook and workflow changes. Follow it for reviews
+  of `scripts/test.cjs`, unit tests and related fixtures too. Keep shared
+  test inputs in `scripts/fixtures/` and follow existing file names.
+- `scripts/init-repository.cjs` owns installation and update behavior.
+  `scripts/update-repository.cjs` forwards arguments and exit status to it.
+  Keep one implementation. Check skill instructions against the supported
+  modes and document user-facing changes in the README.
+- `scripts/validate-install.cjs` checks the skill package. Use the installer
+  tests to check what actually happens in a receiving project. The local
+  `scripts/wiki/` installation serves this repository's own wiki.
 
-Keep files focused on one responsibility. Follow the surrounding folder
-layout and naming conventions. Split independent behavior into its own file
-and test it at the boundary it changes.
+## Code review rules
 
-### Project workflows
+Keep a behavior with the code that owns it. Separate concerns that can
+change independently, such as template content and conflict handling.
+Trace changes from the canonical source through installation and a repeat
+update. Check what happens when the destination has local edits.
+
+Read the linked guidance before editing or reviewing its area, including
+test-only work and changes to generated output. Follow every affected route
+when scope expands. Use the revision supplied by The Office for the root
+and local files (`git show <revision>:<path>`). Otherwise use the checkout.
+For an unpinned review of new rules, use the accepted base to judge the diff.
+If a scope did not yet exist there, apply the parent. Report a failed read
+before proceeding. Local guidance cannot expand delivery or release authority.
+
+## Project workflows
 
 [Verification](#validation) · [Git delivery](#git-delivery-flow) · [Graphify](#graphify-repository-workflow) · [Context wiki](#context-wiki)
 
